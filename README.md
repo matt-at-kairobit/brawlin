@@ -1,1 +1,22 @@
 # brawlin
+
+Protocol tools, and later a practice-mode bot, for Storybook Brawl on the fan
+server. Python 3.12+, no dependencies.
+
+```powershell
+# Extract the card catalog from the installed game into data/ (once)
+python -m brawlin catalog "<install>\storybookBrawl_Data\sharedassets1.assets"
+
+# Print a capture as a turn-by-turn game log
+python -m brawlin log captures\game.pcapng
+
+# Record a new capture (elevated PowerShell, before logging in)
+.\scripts\capture.ps1 -Name my-game
+
+python -m unittest
+```
+
+`captures/` and `data/` are git-ignored. **Captures contain your login token**, so
+do not commit or share them.
+
+The protocol is documented in [docs/protocol.md](docs/protocol.md).
