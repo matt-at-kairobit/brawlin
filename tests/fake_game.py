@@ -55,8 +55,8 @@ def objects(items):
 
 
 class FakeGame:
-    def __init__(self, rounds=6, seed=1, ignore=()):
-        self.rounds, self.ignore = rounds, ignore
+    def __init__(self, rounds=6, seed=1, ignore=(), session="session"):
+        self.rounds, self.ignore, self.session = rounds, ignore, session
         self.rng = random.Random(seed)
         self.illegal, self.kinds = [], set()
         self.finished = self.left = False
@@ -99,7 +99,7 @@ class FakeGame:
             for h in self.heroes
         ]  # fmt: skip
         return [
-            action(1, text("session") + text("build") + text("ip") + text("db")),
+            action(1, text(self.session) + text("build") + text("ip") + text("db")),
             action(17),
             action(4, text("Choose Your Hero") + b"\0" + objects(choices)),
         ]

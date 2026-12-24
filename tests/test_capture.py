@@ -7,11 +7,12 @@ folder the game writes them to (or BRAWLIN_RECORDINGS).
 import os
 import struct
 import time
+import tempfile
 import unittest
 from collections import Counter
 from pathlib import Path
 
-from brawlin import catalog, enet, netcode, protocol, session
+from brawlin import catalog, enet, journal, netcode, protocol, session
 from brawlin.capture import read_datagrams
 from brawlin.client import GameClient
 from brawlin.enet import Receiver
@@ -195,6 +196,65 @@ class CaptureTest(unittest.TestCase):
                     command = None
                 elif m.name in ("CreateCard", "UpdateCard"):
                     cards[m["card"].id] = m["card"]
+
+
+@unittest.skipUnless(CAPTURES, "no captures available")
+class JournalAgainstCaptureTest(unittest.TestCase):
+    def test_real_games_replay_from_the_log_without_the_token(self):
+        for path in CAPTURES:
+            with self.subTest(path.name), tempfile.TemporaryDirectory() as folder:
+                log = Path(folder) / "game.jsonl"
+                state, applied, tokens = GameState(), 0, set()
+                with journal.Journal(log) as writer:
+                    for from_server, body in self.bodies(path):
+                        if not from_server:
+                            writer.sent(body)
+                            continue
+                        writer.received(body)
+                        message = protocol.decode_named(body)[1]
+                        if message.name == "ConnectionInfo":
+                            tokens.add(message["session"])
+                        state.apply(message)
+                        applied += 1
+                        if message.name in ("EnterBrawlPhase", "EnterResultsPhase"):
+                            writer.state(state, "test", applied)
+                written = log.read_bytes()
+                self.assertTrue(tokens)
+                for token in tokens:
+                    self.assertGreater(len(token), 20)
+                    for encoding in ("ascii", "utf-16-le"):
+                        found = token.encode(encoding).hex().encode() in written
+                        self.assertFalse(found, "token in the raw bytes")
+                    self.assertFalse(token.encode() in written, "token in the text")
+                count = 0
+                for record, rebuilt in journal.replay(log):
+                    expected = journal.plain(journal.snapshot(rebuilt))
+                    self.assertEqual(record["state"], expected)
+                    count += 1
+                self.assertGreater(count, 7)
+
+                def comparable(events):
+                    return [
+                        (e.from_server, e.message) for e in events
+                        if e.message.name != "ConnectionInfo"
+                    ]  # fmt: skip
+
+                original, logged = session.load(path), session.load(log)
+                self.assertEqual(logged.errors, [])
+                self.assertEqual(
+                    comparable(logged.events), comparable(original.events)
+                )
+
+    @staticmethod
+    def bodies(path):
+        for match in connections(path):
+            receivers = {False: Receiver(), True: Receiver()}
+            for datagram in match:
+                receiver = receivers[datagram.from_server]
+                for batch in receiver.feed(datagram.payload):
+                    for kind, body in netcode.split_batch(batch):
+                        if kind == netcode.NAMED_MESSAGE:
+                            yield datagram.from_server, body
 
 
 @unittest.skipUnless(CAPTURES, "no captures available")

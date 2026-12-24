@@ -1,4 +1,4 @@
-"""Turn a packet capture or a game recording into a list of decoded messages.
+"""Turn a packet capture, a game recording or a bot's log into a list of decoded messages.
 
 The client records every match as record_<guid>.txt: one line of version text,
 then the server's actions back to back. Recordings hold no client commands and
@@ -9,12 +9,13 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import netcode
+from . import journal, netcode
 from .capture import read_datagrams
 from .enet import CONNECT, Receiver, parse_packet
 from .protocol import Message, ProtocolError, Reader, decode_named, read_action
 
 RECORDING_PREFIX = b"ClientVersion:["
+JOURNAL_PREFIX = b'{"type":"start"'
 
 
 @dataclass(frozen=True)
@@ -35,10 +36,27 @@ class Session:
 
 
 def load(path: str | Path) -> Session:
-    """Load either kind of file, telling them apart by content."""
+    """Load any of these files, telling them apart by content."""
     with open(path, "rb") as file:
-        start = file.read(len(RECORDING_PREFIX))
-    return _recording(path) if start == RECORDING_PREFIX else _capture(path)
+        start = file.read(32)
+    if start.startswith(JOURNAL_PREFIX):
+        return _journal(path)
+    if start.startswith(RECORDING_PREFIX):
+        return _recording(path)
+    return _capture(path)
+
+
+def _journal(path: str | Path) -> Session:
+    """Decoded again from the raw bytes, not read from the decoded fields."""
+    session = Session()
+    for record in journal.read(path):
+        if record["type"] == "error":
+            session.errors.append(f"{record['t']:.2f}s: {record['error']}")
+        elif record["type"] in ("received", "sent"):
+            message = decode_named(bytes.fromhex(record["raw"]))[1]
+            from_server = record["type"] == "received"
+            session.events.append(Event(record["t"], from_server, message))
+    return session
 
 
 def _recording(path: str | Path) -> Session:

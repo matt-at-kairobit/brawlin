@@ -1,15 +1,17 @@
 # How the client logs in
 
 Traced on 2026-12-24 from the installed client only (IL2CPP metadata,
-`GameAssembly.dll`, `resources.assets`) and the game's own `Player.log`. No
-request was sent to the server. Items marked *(inferred)* were not read directly.
+`GameAssembly.dll`, the asset files) and the game's own `Player.log`. The bot then
+logged in this way and played a full Practice game on the live server the same day.
+Items marked *(accepted)* were guesses the server accepted, so they work but may not
+all be required.
 
 ## Short answer
 
 The token in the UDP connection request is the **PlayFab session ticket**: the
 `SessionTicket` field of the login response, sent as ASCII. The fan server
-imitates PlayFab's client API, so a headless client needs one HTTPS login, and
-probably one HTTPS server request, before it opens the UDP connection.
+imitates PlayFab's client API, so a headless client makes one HTTPS login and one
+HTTPS server request before it opens the UDP connection.
 
 ## Sequence
 
@@ -20,7 +22,7 @@ probably one HTTPS server request, before it opens the UDP connection.
 | 3 | UDP connect, then connection request | token = `SessionTicket` |
 
 The base URL is `https://sbb-cs.mgn.pub:8443`, set in `PlayFabSharedSettings` with
-title id `10282`. Bodies are JSON *(inferred from the stock PlayFab SDK)*.
+title id `10282`. Bodies are JSON as in the stock PlayFab SDK *(accepted)*.
 
 ### 1. Login
 
@@ -42,14 +44,16 @@ There is also an email and password form.
 
 | Field | Value |
 |---|---|
-| `BuildAliasParams.AliasId` | looked up by environment; value not extracted |
+| `BuildAliasParams.AliasId` | `1695780d-fc5d-4f1e-8589-09f7097bb933`, for environment `Atlantis` |
 | `SessionId` | new guid |
 | `SessionCookie` | game mode, then any settings, as `Mode\|Setting:value` |
 | `InitialPlayers` | `title_player_account!<entity id>` per player |
 | `PreferredRegions` | `WestUs` |
 
-It needs the entity token from step 1, sent as `X-EntityToken` *(inferred)*. Game
-modes are PvE, PvP, Group and Tutorial. Practice is presumably PvE *(inferred)*.
+It needs the entity token from step 1, sent as `X-EntityToken` *(accepted)*. Game
+modes are PvE, PvP, Group and Tutorial. The Practice button
+(`GameplayModeSelectController.RequestPracticeMode`) passes PvE and no settings, so
+its cookie is just `PvE`.
 
 ### 3. Connect
 
@@ -59,14 +63,30 @@ data. In both local logs the address was `149.28.14.38:7777`.
 
 ## What this means for BRAW-10
 
-- `LoginWithCustomID` needs neither Steam nor the game running, so it suits a
-  headless client, with one fixed custom id for a dedicated bot account.
+- The bot uses an account the user makes. `python -m brawlin login` signs in once with
+  `LoginWithEmailAddress`, then links a random token with `LinkCustomID`, sent with
+  the session ticket as `X-Authorization` *(accepted)*. The client's "remember me"
+  does the same.
+- Later logins use `LoginWithCustomID` with that token and `CreateAccount` false, so
+  the bot never creates an account.
 - The token does not need to be sniffed or copied from the real client.
 
-## Still unknown without contacting the server
+## Permission and limits
 
-- Whether the fan server accepts `LoginWithCustomID`, and whether it wants new
-  accounts created that way. **Ask the operator first.**
+The server's administrator gave permission on 2026-12-24 to develop and test a bot
+there, on these terms:
+
+- **Practice mode only** for now; multiplayer lobbies need to be arranged first.
+- Reasonable connection frequency and server load.
+
+The code keeps to them: `login.py` can only ask for Practice and only accepts the
+community server's address, `RandomBot` leaves if a second person is in the game
+(Practice opponents are always `bot-1` to `bot-7`), and `python -m brawlin play`
+plays one game with at least three seconds between moves, without retrying. That is
+about as fast as the person in our captures.
+
+## Still unknown
+
 - Whether step 2 can be skipped. It may be how the server learns the game mode.
 - How long a ticket lasts. It can be reused: one run of the client opened seven
   connections with the same ticket.
