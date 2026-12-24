@@ -222,6 +222,7 @@ _ACTIONS: dict[int, tuple[str, list[tuple[str, Callable[[Reader], Any]]]]] = {
         ("seconds", Reader.i32), ("enabled", Reader.boolean),
         ("timestamp", Reader.f32),
     ]),
+    25: ("Emote", [("player", Reader.string), ("emote", Reader.string)]),
     26: ("EnterBrawlPhase", [
         ("first", lambda r: r.nullable(lambda: _player(r))),
         ("second", lambda r: r.nullable(lambda: _player(r))),
@@ -238,6 +239,7 @@ _ACTIONS: dict[int, tuple[str, list[tuple[str, Callable[[Reader], Any]]]]] = {
         ("draw", Reader.boolean), ("damage", Reader.i32),
         ("winner", Reader.string), ("loser", Reader.string),
     ]),
+    34: ("PlayVO", [("content", Reader.string)]),
     # Follows every EnterBrawlPhase, always 0 so far. Meaning unknown.
     35: ("Unknown35", [("value", Reader.i32)]),
 }  # fmt: skip
@@ -252,7 +254,7 @@ class Message:
         return self.fields[key]
 
 
-def _read_action(r: Reader) -> Message:
+def read_action(r: Reader) -> Message:
     kind, _timestamp = struct.unpack("<HQ", r.take(10))
     if kind not in _ACTIONS:
         raise ProtocolError(f"unknown action type {kind}")
@@ -268,12 +270,12 @@ def decode_named(body: bytes) -> tuple[bool, Message]:
     if name is None:
         raise ProtocolError(f"unknown message hash {digest:#x}")
     if name == ACTION_RPC:
-        message = _read_action(r)
+        message = read_action(r)
     else:
         r.take(8)  # always zero
         fields: dict[str, Any] = {}
         if name in ("MoveCard", "CastSpell"):
-            fields = _read_action(r).fields
+            fields = read_action(r).fields
         elif name == "SellCard":
             fields = {"card": r.guid()}
         elif name == "Lock":

@@ -1,7 +1,7 @@
 # Storybook Brawl protocol
 
 Client 0.74.16 "Atlantis", fan server, UDP 7777, plaintext. TCP 8443 is the
-encrypted login API and is not covered here.
+encrypted login API, described in [login.md](login.md).
 
 **How we know this.** Names, field order and enums come from the client's IL2CPP
 metadata. Layouts were then checked against one full practice game (2026-12-14):
@@ -91,10 +91,12 @@ Arrays are an i32 count. Objects inside arrays have a leading is-null byte.
 | 20 | UpdateLocked | bool |
 | 23 | PlayFX | source guid, name, target guids |
 | 24 | UpdateTurnTimer | i32 seconds, bool enabled, f32 time |
+| 25 | Emote | player id, emote name |
 | 26 | EnterBrawlPhase | two players |
 | 28 | Attack | attacker, defender, u8 melee/ranged, u8 intensity |
 | 29 | DealDamage | target, source, i32 amount |
 | 33 | BrawlComplete | bool draw, i32 damage, winner id, loser id |
+| 34 | PlayVO | voice line name |
 
 **Card:** guid, i32 template, has-delta byte, six bools (locked, targeted, golden,
 movable, makes pair, makes triple), u8 zone, six i32 (slot, cost, attack, health,
@@ -107,10 +109,37 @@ treasures), i16 alignment, id, name, has-hero byte, hero guid, i32 hero template
 **Zones:** 0 none, 1 character, 2 spell, 3 treasure, 4 hero, 5 hand, 6 shop,
 7 graveyard, 8 system.
 
+**Results:** `placement` is the final result. The player's own `place` is the standing
+before the last brawl, so the two can differ. Leaving before round 1 also sends
+this action, with placement 2 and full health.
+
 Combat is scripted by the server: every attack, damage and death is sent, so the
 client simulates nothing.
 
-## 5. Card catalog
+## 5. Game recordings
+
+The client writes every match to `record_<guid>.txt` in
+`%USERPROFILE%\AppData\LocalLow\Good Luck Games\Storybook Brawl`: one line of
+version text, then the server actions from section 4 back to back, starting at the
+u16 action type. All 166 recordings checked on 2026-12-24 decode completely.
+
+They have no timing and no client commands, so the log works out the player's
+actions from the server's side:
+
+| Player action | What the server sends |
+|---|---|
+| Buy | ModifyGold, then MoveCard out of the shop |
+| Play, reposition | MoveCard, then one for any card pushed out of that slot |
+| Cast | CastSpell |
+| Sell | RemoveCard from board or hand, then ModifyGold |
+| Paid roll | ModifyGold, then Roll |
+| Freeze | UpdateLocked |
+
+On the one capture that has both sides, the actions worked out this way match the
+player's real commands exactly. **Recordings contain the session ticket**, so do not
+share them.
+
+## 6. Card catalog
 
 A card's `template` is the `UUID` of its `CardParams` record in
 `sharedassets1.assets`. The list holds 422 records, 7 of them blank placeholders.
@@ -119,13 +148,10 @@ the other two were the same card, Crafty, offered at 4/4 instead of 2/2.
 
 ## Open questions
 
-- **Where the session token comes from.** The client sends it in the connection
-  request after getting it over TLS on 8443. A headless client needs this.
-- **Action ids 15, 22, 25, 30, 31, 32 and 34** have not been seen. The metadata has
-  unplaced classes for SelectCard, Emote, PlayVO, ShopkeeperText,
-  ToggleRollEnabled and ToggleLockEnabled. Decoding one now reports an error.
+- **Action ids 15, 22, 30, 31 and 32** have not been seen. The metadata has
+  unplaced classes for SelectCard, ShopkeeperText, ToggleRollEnabled and
+  ToggleLockEnabled. Decoding one now reports an error.
 - **Action 35** follows every EnterBrawlPhase, always 0, and matches no known class.
 - **Subtype and keyword overrides** have always been null. 16-bit elements are
   assumed from the catalog format.
-- **Results placement** read 7 when the player finished 8th. It may count from 0.
 - **`SelectChoice` and `ConfirmChoice` padding** has only been seen as zeros.
