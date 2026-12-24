@@ -32,4 +32,8 @@ never the live one. It has no default address and does not log in: see
 `brawlin.state.GameState` turns the messages into the current game: shop, board,
 hand, treasures, gold, health and any pending choice.
 
+`brawlin.moves.legal_moves` lists every legal move in that state, and
+`brawlin.bot.RandomBot` plays random ones until the game ends. The bot has only
+played the simulated game in `tests/fake_game.py`.
+
 The protocol is documented in [docs/protocol.md](docs/protocol.md).

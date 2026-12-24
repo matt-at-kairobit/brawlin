@@ -13,6 +13,8 @@ from .protocol import NO_GUID, Card, Message, Zone
 from .session import Event, Session
 
 
+PUT_BACK = " (put back)"
+
 # Messages that can appear between the new shop cards of one roll.
 ROLL_MESSAGES = {"CreateCard", "UpdateCard", "PlayFX", "PlayVO"}
 
@@ -35,7 +37,7 @@ class GameLog:
             time = " " * 7 if event.time is None else f"{event.time:7.2f}"
             handler = getattr(self, f"_{event.message.name.lower()}", None)
             if not event.from_server:
-                text = self._command(event.message)
+                text = self._command(event.message) + self._put_back(event.message)
             else:
                 text = handler(event.message) if handler else None
             if text:
@@ -99,6 +101,20 @@ class GameLog:
 
     # Client commands
 
+    def _put_back(self, message: Message) -> str:
+        """The server answers a refused or pointless move by undoing it."""
+        card = self.cards.get(message.fields.get("card", ""))
+        if message.name != "MoveCard" or card is None:
+            return ""
+        for later in self.session.events[self.index + 1 :]:
+            answer = later.message
+            if not later.from_server:
+                break
+            if answer.name == "MoveCard" and answer["card"] == card.id:
+                back = (answer["zone"], answer["slot"]) == (card.zone, card.slot)
+                return PUT_BACK if back else ""
+        return ""
+
     def _command(self, message: Message) -> str:
         if message.name == "MoveCard":
             card = self.cards.get(message["card"])
@@ -111,6 +127,8 @@ class GameLog:
             return f"> cast {self._card(message['card'])}{on}"
         if message.name == "Lock":
             return "> lock shop" if message["locked"] else "> unlock shop"
+        if message.fields.get("skip"):
+            return "> skip the choice"
         if "card" in message.fields:
             verbs = {"SellCard": "sell", "SelectChoice": "select"}
             verb = verbs.get(message.name, "confirm")
@@ -194,7 +212,8 @@ class GameLog:
             return None
         text = None
         if self._deriving() and self._is_player_move(message, card):
-            text = self._command(message)
+            stays = (card.zone, card.slot) == (message["zone"], message["slot"])
+            text = self._command(message) + (PUT_BACK if stays else "")
         self._see(replace(card, zone=message["zone"], slot=message["slot"]))
         return text
 

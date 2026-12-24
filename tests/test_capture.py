@@ -11,11 +11,12 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
-from brawlin import enet, netcode, protocol, session
+from brawlin import catalog, enet, netcode, protocol, session
 from brawlin.capture import read_datagrams
 from brawlin.client import GameClient
 from brawlin.enet import Receiver
 from brawlin.gamelog import GameLog
+from brawlin.moves import legal_moves
 from brawlin.protocol import NO_GUID, Zone
 from brawlin.state import GameState, Phase
 from brawlin.transport import Link, State
@@ -28,6 +29,22 @@ GAME_FOLDER = Path.home() / "AppData/LocalLow/Good Luck Games/Storybook Brawl"
 RECORDINGS = sorted(
     Path(os.environ.get("BRAWLIN_RECORDINGS", GAME_FOLDER)).glob("record_*.txt")
 )
+
+
+CATALOG = ROOT / "data" / "cards.json"
+
+
+def connections(path):
+    """A capture's datagrams, split into one list per match."""
+    matches, current = [], None
+    for datagram in read_datagrams(path):
+        first = next(enet.parse_packet(datagram.payload), None)
+        if first and first.kind == enet.CONNECT and first.header[40:44] != current:
+            current = first.header[40:44]
+            matches.append([])
+        if matches:
+            matches[-1].append(datagram)
+    return matches
 
 
 def rebuild(message):
@@ -44,7 +61,9 @@ def rebuild(message):
         case "SelectChoice":
             return protocol.select_choice(f["card"])
         case "ConfirmChoice":
-            return protocol.confirm_choice(f["card"])
+            if f["skip"]:
+                return protocol.skip_choice()
+            return protocol.confirm_choice(f["card"], f["replaced"])
         case name:
             return getattr(protocol, name.lower())()
 
@@ -64,10 +83,14 @@ class CaptureTest(unittest.TestCase):
 
     def test_builders_reproduce_client_bytes(self):
         for path in self.each():
-            receiver = Receiver()
-            for datagram in read_datagrams(path):
-                if datagram.from_server:
-                    continue
+            sent = [
+                (receiver, datagram)
+                for match in connections(path)
+                for receiver in [Receiver()]
+                for datagram in match
+                if not datagram.from_server
+            ]
+            for receiver, datagram in sent:
                 for batch in receiver.feed(datagram.payload):
                     for kind, body in netcode.split_batch(batch):
                         if kind == netcode.NAMED_MESSAGE:
@@ -80,11 +103,13 @@ class CaptureTest(unittest.TestCase):
         def actions(loaded):
             lines = (line[9:] for line in GameLog(loaded).lines())
             # The server never confirms these, or not in the same words.
-            skip = ("> select", "> confirm", "> take", "> brawl", "> concede")
+            skip = ("> select", "> confirm", "> take", "> brawl", "> concede", "> skip")
             return [
                 line.partition(" to hand slot")[0]  # the server picks the slot
                 for line in lines
-                if line.startswith(">") and not line.startswith(skip)
+                if line.startswith(">")
+                and not line.startswith(skip)
+                and not line.endswith("(put back)")
             ]
 
         for path in self.each():
@@ -103,7 +128,9 @@ class CaptureTest(unittest.TestCase):
                     state.apply(message)
                     continue
                 clicks[message.name] += 1
-                if message.name in ("SelectChoice", "ConfirmChoice"):
+                if message.fields.get("skip"):
+                    self.assertTrue(state.choice.can_skip)
+                elif message.name in ("SelectChoice", "ConfirmChoice"):
                     self.assertIn(message["card"], [c.id for c in state.choice.cards])
                 elif message.name in ("MoveCard", "CastSpell", "SellCard"):
                     card = state.cards[message["card"]]
@@ -114,10 +141,39 @@ class CaptureTest(unittest.TestCase):
                     if message.fields.get("target", NO_GUID) != NO_GUID:
                         self.assertIn(message["target"], card.valid_targets)
                         self.assertIsNotNone(state.find(message["target"]))
+                if message.fields.get("replaced", NO_GUID) != NO_GUID:
+                    olds = [c.id for c in state.choice.replaceable]
+                    self.assertIn(message["replaced"], olds)
                 if message.name != "Concede":
                     phases = (Phase.SHOP, Phase.HERO)
                     self.assertIn(state.phase, phases, message.name)
             self.assertGreater(clicks["MoveCard"], 10)
+
+    @unittest.skipUnless(CATALOG.exists(), "no card catalog extracted")
+    def test_every_real_move_is_on_the_legal_list(self):
+        cards = catalog.load(CATALOG)
+        for path in self.each():
+            state, checked = GameState(), 0
+            events = session.load(path).events
+            for index, event in enumerate(events):
+                message = event.message
+                if event.from_server:
+                    state.apply(message)
+                    continue
+                if message.name == "Concede":
+                    continue
+                if message.name == "MoveCard":
+                    card = state.cards[message["card"]]
+                    answer = next(
+                        e.message for e in events[index + 1 :]
+                        if e.from_server and e.message.name == "MoveCard"
+                    )  # fmt: skip
+                    if (card.zone, card.slot) == (answer["zone"], answer["slot"]):
+                        continue  # put back: pointless or refused
+                legal = {c for m in legal_moves(state, cards) for c in m.commands}
+                self.assertIn(rebuild(message), legal, message)
+                checked += 1
+            self.assertGreater(checked, 50)
 
     def test_gold_ledger_balances(self):
         """Gold changes match card costs and never overdraw."""
@@ -146,8 +202,7 @@ class ClientAgainstCaptureTest(unittest.TestCase):
     """Nothing here leaves this computer: the capture plays the server."""
 
     def test_answers_the_real_server_like_the_real_client(self):
-        for path in CAPTURES:
-            datagrams = list(read_datagrams(path))
+        for datagrams in (match for path in CAPTURES for match in connections(path)):
             sent = [d for d in datagrams if not d.from_server]
             real = [c for d in sent for c in enet.parse_packet(d.payload)]
             # Line our clock up with the real client's 16-bit millisecond one.
@@ -220,16 +275,18 @@ class ClientAgainstCaptureTest(unittest.TestCase):
                     else:
                         continue
                     self.assertTrue(built == command.payload)  # never print a token
-            self.assertEqual(requests, 1)
+            self.assertEqual(requests, len(connections(path)))
             self.assertGreater(snapshots, 1000)
 
     def test_whole_game_through_a_bad_network(self):
-        for path in CAPTURES:
+        for match in (match for path in CAPTURES for match in connections(path)):
             receiver, batches = enet.Receiver(), []
-            for datagram in read_datagrams(path):
+            for datagram in match:
                 if datagram.from_server:
                     batches += receiver.feed(datagram.payload)
-            expected = [e.message for e in session.load(path).events if e.from_server]
+            bodies = [b for batch in batches for k, b in netcode.split_batch(batch)
+                      if k == netcode.NAMED_MESSAGE]  # fmt: skip
+            expected = [protocol.decode_named(body)[1] for body in bodies]
             got = []
             with FakeServer("t", batches[1:], loss=0.2) as server:  # [0] is approval
                 with GameClient("127.0.0.1", server.port, "t") as game:
@@ -296,3 +353,36 @@ class RecordingsTest(unittest.TestCase):
         self.assertGreater(checked["player"], 0)
         self.assertGreater(checked["affordable"], 0)
         self.assertGreater(checked["table"], 0)
+
+    @unittest.skipUnless(CATALOG.exists(), "no card catalog extracted")
+    def test_every_accepted_move_was_on_the_legal_list(self):
+        cards, checked = catalog.load(CATALOG), Counter()
+        for path in RECORDINGS:
+            with self.subTest(path.name):
+                state, previous = GameState(), None
+                for message in (e.message for e in session.load(path).events):
+                    guid, command = message.fields.get("card"), None
+                    card = state.cards.get(guid) if isinstance(guid, str) else None
+                    if state.phase is not Phase.SHOP or not card:
+                        pass
+                    elif message.name == "CastSpell":
+                        command = protocol.cast_spell(card.id, message["target"])
+                    elif message.name == "MoveCard" and message["zone"] != Zone.SPELL:
+                        place = (card.zone, card.slot)
+                        goal = (message["zone"], message["slot"])
+                        by_player = place != goal and (
+                            previous.name == "ModifyGold"
+                            if card.zone == Zone.SHOP
+                            else previous.name != "MoveCard"
+                        )
+                        if by_player:
+                            command = protocol.move_card(card.id, *goal)
+                    if command:
+                        moves = legal_moves(state, cards)
+                        legal = {c for move in moves for c in move.commands}
+                        self.assertIn(command, legal, message)
+                        checked[message.name] += 1
+                    state.apply(message)
+                    if message.name not in ("PlayFX", "PlayVO"):
+                        previous = message
+        self.assertGreater(sum(checked.values()), 0)

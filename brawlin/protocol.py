@@ -283,7 +283,10 @@ def decode_named(body: bytes) -> tuple[bool, Message]:
         elif name == "SelectChoice":
             fields = {"card": r.guid(), "flag": r.boolean()}
         elif name == "ConfirmChoice":
-            fields = {"card": r.guid(), "rest": r.take(18).hex()}
+            fields = {
+                "card": r.guid(), "replaced": r.guid(),
+                "skip": r.boolean(), "flag": r.boolean(),
+            }  # fmt: skip
         message = Message(name, fields)
     r.finish()
     return name == ACTION_RPC, message
@@ -325,8 +328,14 @@ def select_choice(card: str) -> bytes:
     return _client("SelectChoice", bytes.fromhex(card) + bytes(1))
 
 
-def confirm_choice(card: str) -> bytes:
-    return _client("ConfirmChoice", bytes.fromhex(card) + bytes(18))
+def confirm_choice(card: str, replaced: str = NO_GUID) -> bytes:
+    """Take a card, naming the treasure it replaces when the slots are full."""
+    body = bytes.fromhex(card) + bytes.fromhex(replaced) + bytes(2)
+    return _client("ConfirmChoice", body)
+
+
+def skip_choice() -> bytes:
+    return _client("ConfirmChoice", bytes(32) + b"\1\0")
 
 
 def _client(name: str, payload: bytes = b"") -> bytes:
