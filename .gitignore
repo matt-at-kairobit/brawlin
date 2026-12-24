@@ -221,3 +221,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Captures hold login tokens and unrelated traffic; data/ is extracted game content
+*.pcap
+*.pcapng
+*.etl
+/captures/
+/data/
