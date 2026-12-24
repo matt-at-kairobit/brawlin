@@ -36,6 +36,10 @@ hand, treasures, gold, health and any pending choice.
 use the simulated game in `tests/fake_game.py`; it has also played one live Practice
 game.
 
+`brawlin.evaluate.Evaluator` scores a board, what a card would add to it, and how good a
+purchase is for later rounds. The bot does not use it yet.
+[docs/evaluation.md](docs/evaluation.md) explains the scores and how well they work.
+
 ## Playing a Practice game
 
 ```powershell
