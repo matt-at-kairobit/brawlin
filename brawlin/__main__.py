@@ -79,7 +79,7 @@ def _login(args: argparse.Namespace) -> int:
 
 
 def _play(args: argparse.Namespace) -> int:
-    """One game and no retries: running it again is up to the user."""
+    """One game: running it again is up to the user."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if not Path(args.cards).exists():
         print("No card catalog; run the catalog command first.", file=sys.stderr)
@@ -95,6 +95,9 @@ def _play(args: argparse.Namespace) -> int:
                 placement = RandomBot(game, cards, pace=PACE).play()
     except (login.LoginError, NotPractice, Stuck, OSError) as error:
         print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Stopped: left the game.", file=sys.stderr)
         return 1
     print(f"Finished in place {placement}")
     return 0

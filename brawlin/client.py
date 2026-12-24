@@ -21,6 +21,10 @@ from .protocol import Message, decode_named
 from .transport import Link, State
 
 
+class Refused(ConnectionError):
+    """The server answered, and turned us away."""
+
+
 class GameClient:
     """Call poll() at least once a second: it also does the heartbeats."""
 
@@ -36,17 +40,31 @@ class GameClient:
         self.journal.hide(token)
         self.client_id: int | None = None  # set once the server lets us in
         self.errors: list[str] = []  # messages that could not be decoded
-        self._waiting: list[Message] = []  # received while still connecting
+        self._waiting: list[Message] = []  # received, not yet returned by poll()
+        self._address, self._token, self._timeout = (host, port), token, timeout
+        self._open()
+
+    def reconnect(self) -> None:
+        """Join again after the connection was lost, as the same player.
+
+        The game's own client does the same: same address, same token. The
+        server then sends the whole game again, starting with ConnectionInfo.
+        """
+        self.close(wait=0)
+        self._open()
+
+    def _open(self) -> None:
+        self.client_id = None
         self._first_tick, self._joined, self._last_tick, self._sent = 0, 0.0, 0, 0
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         try:
             self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
-            self._socket.connect((host, port))
+            self._socket.connect(self._address)
             self._socket.setblocking(False)
             self._link = Link(perf_counter())
-            deadline = perf_counter() + timeout
+            deadline = perf_counter() + self._timeout
             self._wait(lambda: self._link.state is State.CONNECTED, deadline)
-            self._link.send(netcode.build_connection_request(token))
+            self._link.send(netcode.build_connection_request(self._token))
             self._wait(lambda: self.client_id is not None, deadline)
         except BaseException:
             self.close(wait=0)
@@ -61,6 +79,11 @@ class GameClient:
     @property
     def connected(self) -> bool:
         return self._link.state is State.CONNECTED
+
+    @property
+    def undelivered(self) -> int:
+        """Commands and pings the server has not confirmed receiving."""
+        return self._link.unacknowledged
 
     @property
     def round_trip(self) -> float:
@@ -111,7 +134,8 @@ class GameClient:
     def _wait(self, done, deadline: float) -> None:
         while not done():
             if self._link.state is State.CLOSED:
-                raise ConnectionError(self._link.reason)
+                kind = Refused if self._link.closed_by_server else ConnectionError
+                raise kind(self._link.reason)
             if perf_counter() >= deadline:
                 raise TimeoutError("the server did not answer in time")
             self._step(deadline)
@@ -139,6 +163,8 @@ class GameClient:
                 if self._link.state is State.CONNECTING:
                     raise ConnectionError("nothing is listening there") from None
                 continue
+            except OSError:
+                return  # the network is down; the usual timeout decides
             for batch in self._link.receive(data, perf_counter()):
                 self._handle(batch)
 
@@ -183,5 +209,5 @@ class GameClient:
     def _transmit(self, datagram: bytes) -> None:
         try:
             self._socket.send(datagram)
-        except (BlockingIOError, ConnectionResetError):
+        except OSError:  # a full buffer, or no network right now
             pass  # same as a lost packet: anything important is resent

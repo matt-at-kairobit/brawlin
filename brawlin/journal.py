@@ -12,6 +12,7 @@ Every line has a "type" and "t", the seconds since the start:
     error     something that could not be decoded, with its raw hex
     state     the whole game state, at the start and end of each turn
     move      what the bot decided to do, or that the server ignored it
+    rejoin    the connection was lost, why, and the wait before trying again
     end       placement, last round, and the error if one stopped the game
 
 Lines are written at once, so a crash loses nothing. The login token is masked,

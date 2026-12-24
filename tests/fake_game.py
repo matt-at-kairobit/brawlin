@@ -55,8 +55,9 @@ def objects(items):
 
 
 class FakeGame:
-    def __init__(self, rounds=6, seed=1, ignore=(), session="session"):
+    def __init__(self, rounds=6, seed=1, ignore=(), session="session", away=False):
         self.rounds, self.ignore, self.session = rounds, ignore, session
+        self.away = away  # the round ends while the player is disconnected
         self.rng = random.Random(seed)
         self.illegal, self.kinds = [], set()
         self.finished = self.left = False
@@ -111,12 +112,28 @@ class FakeGame:
         if not self.locked:
             self.fill()
         self.locked = False
-        head = self.player() + text("bot-1") + struct.pack("<2i", self.round, 3)
-        out.append(action(18, head))
-        out += [action(11, self.shown(spot)) for spot in self.table]
+        out += self.present_shop()
         if self.round > 1:
             out.append(self.discover())
         return out
+
+    def present_shop(self):
+        head = self.player() + text("bot-1") + struct.pack("<2i", self.round, 3)
+        return [action(18, head), *(action(11, self.shown(s)) for s in self.table)]
+
+    def rejoin(self):
+        """Everything again, as in the one recording of a real rejoin."""
+        if self.hero is None:
+            return self.start()
+        info = action(1, text(self.session) + text("build") + text("ip") + text("db"))
+        out = [info, action(2, self.player())]
+        if self.finished:
+            return [*out, self.results()]
+        if self.away:  # the game went on without us
+            self.choices = []
+            return out + self.shop_phase()
+        out += self.present_shop()
+        return [*out, self.offer()] if self.choices else out
 
     def fill(self):
         for spot in [s for s in self.table if s[0] == Zone.SHOP]:
@@ -130,6 +147,9 @@ class FakeGame:
 
     def discover(self):
         self.choices = [self.new(20), self.new(21)]
+        return self.offer()
+
+    def offer(self):
         old = self.treasures() if len(self.treasures()) == 3 else {}
         cards = [encode_card(c, Zone.TREASURE, 0, False) for c in self.choices]
         olds = [encode_card(c, *spot, False) for spot, c in old.items()]
@@ -280,11 +300,12 @@ class FakeGame:
         if self.round < self.rounds:
             return out + self.shop_phase()
         self.finished = True
+        return [*out, self.results()]
+
+    def results(self):
         rewards = struct.pack("<7i", 0, 4, 0, 0, 0, 0, 0)
-        return [*out, action(19, self.player() + rewards + objects([]) * 2)]
+        return action(19, self.player() + rewards + objects([]) * 2)
 
     def on_concede(self, message):
-        if not self.finished:
-            return None
         self.left = True
         return []

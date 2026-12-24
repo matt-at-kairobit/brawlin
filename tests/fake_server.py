@@ -25,11 +25,17 @@ def action(kind, payload=b""):
 
 
 class FakeServer:
-    def __init__(self, token, script=(), replies=None, loss=0.0, seed=1, game=None):
+    def __init__(self, token, script=(), replies=None, loss=0.0, seed=1, game=None,
+                 drop=None):
         self.token = token
         self.replies = replies or {}  # client command -> batches to answer with
         self.game = game  # or a FakeGame that decides the answers
         self.loss = loss
+        self.drop = drop  # command -> "close" or "vanish" to lose the connection
+        self.down = 0  # connection attempts to leave unanswered
+        self.refuse = False  # turn away anyone who connects
+        self.joins = 0
+        self.tries = set()  # connect ids seen
         self.commands = []  # decoded client commands, in order
         self.snapshots = []  # (tick, sequence)
         self.pings = 0
@@ -125,6 +131,8 @@ class FakeServer:
     def _datagram(self, data, address):
         header = struct.unpack_from(">H", data)[0]
         commands = list(enet.parse_packet(data))
+        if commands[0].kind != enet.CONNECT and address != self._address:
+            return  # left over from a connection that was dropped
         timed = bool(header & enet.FLAG_SENT_TIME)
         if commands[0].kind == enet.CONNECT:
             self._connect(commands[0], header, address)
@@ -154,6 +162,9 @@ class FakeServer:
         connect_id = command.header[40:44]
         if header != 0x4FFF:
             self.problems.append(f"bad connect header {header:#x}")
+        self.tries.add(connect_id)
+        if len(self.tries) - self.joins <= self.down and self._connect_id is None:
+            return
         if self._connect_id not in (None, connect_id):
             self.problems.append("connect id changed between tries")
             return
@@ -166,13 +177,17 @@ class FakeServer:
     def _message(self, kind, body):
         if kind == netcode.CONNECTION_REQUEST:
             size = struct.unpack_from("<i", body, 8)[0]
-            if body[:8] != CONFIG_HASH or body[12:] != self.token.encode():
+            wrong = body[:8] != CONFIG_HASH or body[12:] != self.token.encode()
+            if wrong or self.refuse:
                 self.kick()
                 return
             if size != len(self.token):
                 self.problems.append("bad token length")
             self.say(b"\x01\x00\x08\x40" + struct.pack("<Qii", 1, 0, 0))
-            for batch in self.game.start() if self.game else self._script:
+            self.joins += 1
+            if self.game:
+                script = self.game.start() if self.joins == 1 else self.game.rejoin()
+            for batch in script if self.game else self._script:
                 self.say(batch)
         elif kind == netcode.SNAPSHOT:
             tick, sequence = struct.unpack_from("<iH", body)
@@ -181,5 +196,18 @@ class FakeServer:
             name = protocol.decode_named(body)[1]
             self.commands.append(name)
             answers = self.replies.get(name.name, ())
-            for batch in self.game.command(name) if self.game else answers:
+            if self.game:
+                answers = self.game.command(name)
+            how = self.drop(name) if self.drop else None
+            if how:  # the command got through, but the answer does not
+                self._hang_up(how == "close")
+                return
+            for batch in answers:
                 self.say(batch)
+
+    def _hang_up(self, tell):
+        if tell:
+            self.kick()
+        self._address = self._connect_id = self._late = None
+        self._outgoing, self._unacked, self._sequence = [], {}, 0
+        self._receiver = enet.Receiver()
