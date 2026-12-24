@@ -54,6 +54,16 @@ class ClientMessageTest(unittest.TestCase):
             protocol.lock(True), bytes.fromhex("0100184467ea2d76") + bytes(12) + b"\1"
         )
 
+    def test_connection_messages_match_captured_layout(self):
+        self.assertEqual(
+            netcode.build_connection_request("ABCD").hex(),
+            "01000c40" "5fe07c618a2f59d2" "04000000" "41424344",
+        )
+        self.assertEqual(
+            netcode.build_snapshot(0x2BFA, 0x2BDF).hex(),
+            "01003048" "fa2b0000" "df2b" + "00" * 12,
+        )
+
     def test_targeted_messages_round_trip(self):
         server, message = decode(protocol.move_card(CARD, Zone.CHARACTER, 3))
         self.assertFalse(server)

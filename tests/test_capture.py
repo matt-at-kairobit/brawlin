@@ -5,13 +5,19 @@ folder the game writes them to (or BRAWLIN_RECORDINGS).
 """
 
 import os
+import struct
+import time
 import unittest
+from collections import Counter
 from pathlib import Path
 
-from brawlin import netcode, protocol, session
+from brawlin import enet, netcode, protocol, session
 from brawlin.capture import read_datagrams
+from brawlin.client import GameClient
 from brawlin.enet import Receiver
 from brawlin.gamelog import GameLog
+from brawlin.transport import Link, State
+from tests.fake_server import FakeServer
 
 ROOT = Path(__file__).parent.parent
 FOLDER = Path(os.environ.get("BRAWLIN_CAPTURES", ROOT / "captures"))
@@ -106,6 +112,107 @@ class CaptureTest(unittest.TestCase):
                     command = None
                 elif m.name in ("CreateCard", "UpdateCard"):
                     cards[m["card"].id] = m["card"]
+
+
+@unittest.skipUnless(CAPTURES, "no captures available")
+class ClientAgainstCaptureTest(unittest.TestCase):
+    """Nothing here leaves this computer: the capture plays the server."""
+
+    def test_answers_the_real_server_like_the_real_client(self):
+        for path in CAPTURES:
+            datagrams = list(read_datagrams(path))
+            sent = [d for d in datagrams if not d.from_server]
+            real = [c for d in sent for c in enet.parse_packet(d.payload)]
+            # Line our clock up with the real client's 16-bit millisecond one.
+            stamp = struct.unpack_from(">H", sent[0].payload, 2)[0]
+            offset = (stamp + 0.5) / 1000 - sent[0].time
+            connect_id = struct.unpack(">I", real[0].header[40:44])[0]
+            link = Link(sent[0].time + offset, connect_id)
+            ours = link.flush(sent[0].time + offset)
+            self.assertEqual(ours, [sent[0].payload])
+            repeats = set()
+            for datagram in datagrams[1:]:
+                now = datagram.time + offset
+                if datagram.from_server:
+                    link.receive(datagram.payload, now)
+                else:
+                    for command in enet.parse_packet(datagram.payload):
+                        if command.kind == enet.RELIABLE:
+                            if command.sequence not in repeats:
+                                link.send(command.payload)
+                            repeats.add(command.sequence)
+                        elif command.kind == enet.UNSEQUENCED:
+                            link.send_unsequenced(command.payload)
+                out = link.flush(now)
+                ours += out
+                # Our pings fall at other moments than the real client's, so the
+                # recorded server cannot answer them.
+                for data in out:
+                    for command in enet.parse_packet(data):
+                        if command.kind == enet.PING:
+                            echo = command.header[2:4] * 2 + data[2:4]
+                            link.receive(b"\x10\0\1\xff" + echo, now)
+            self.assertEqual(link.dropped, 0)
+            self.assertIs(link.state, State.CONNECTED)
+            mine = [c for data in ours for c in enet.parse_packet(data)]
+
+            def acks(commands):
+                return Counter(c.header for c in commands if c.kind == enet.ACK)
+
+            seen = Counter(
+                bytes([enet.ACK, c.channel]) + c.header[2:4] * 2 + d.payload[2:4]
+                for d in datagrams
+                if d.from_server
+                for c in enet.parse_packet(d.payload)
+                if c.header[0] & 0x80
+            )
+            self.assertEqual(acks(mine), seen)
+            # The capture tool may miss packets, so compare what both saw.
+            self.assertGreater(len(acks(real) & seen), 0.95 * len(seen))
+            peers = [struct.unpack_from(">H", d)[0] & 0x3FFF for d in ours[1:]]
+            real_peer = struct.unpack_from(">H", sent[1].payload)[0] & 0x3FFF
+            self.assertEqual(set(peers), {real_peer})
+
+    def test_builds_the_real_connection_request_and_snapshots(self):
+        for path in CAPTURES:
+            requests = snapshots = 0
+            for datagram in read_datagrams(path):
+                if datagram.from_server:
+                    continue
+                for command in enet.parse_packet(datagram.payload):
+                    if command.kind not in (enet.RELIABLE, enet.UNSEQUENCED):
+                        continue
+                    ((kind, body),) = netcode.split_batch(command.payload)
+                    if kind == netcode.CONNECTION_REQUEST:
+                        requests += 1
+                        token = body[12:].decode("ascii")
+                        built = netcode.build_connection_request(token)
+                    elif kind == netcode.SNAPSHOT:
+                        snapshots += 1
+                        built = netcode.build_snapshot(*struct.unpack_from("<iH", body))
+                    else:
+                        continue
+                    self.assertTrue(built == command.payload)  # never print a token
+            self.assertEqual(requests, 1)
+            self.assertGreater(snapshots, 1000)
+
+    def test_whole_game_through_a_bad_network(self):
+        for path in CAPTURES:
+            receiver, batches = enet.Receiver(), []
+            for datagram in read_datagrams(path):
+                if datagram.from_server:
+                    batches += receiver.feed(datagram.payload)
+            expected = [e.message for e in session.load(path).events if e.from_server]
+            got = []
+            with FakeServer("t", batches[1:], loss=0.2) as server:  # [0] is approval
+                with GameClient("127.0.0.1", server.port, "t") as game:
+                    deadline = time.perf_counter() + 45
+                    while len(got) < len(expected) and time.perf_counter() < deadline:
+                        got += game.poll(0.1)
+                    self.assertEqual(game.errors, [])
+            self.assertEqual(len(got), len(expected))
+            self.assertTrue(got == expected)
+            self.assertEqual(server.problems, [])
 
 
 @unittest.skipUnless(RECORDINGS, "no recordings available")
