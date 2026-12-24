@@ -1,7 +1,10 @@
 import struct
+import tempfile
 import unittest
+from pathlib import Path
 
-from brawlin import enet, netcode, protocol
+from brawlin import enet, netcode, protocol, session
+from brawlin.gamelog import GameLog
 from brawlin.protocol import Zone
 
 CARD = "00112233445566778899aabbccddeeff"
@@ -79,6 +82,45 @@ class ServerActionTest(unittest.TestCase):
     def test_unknown_action_is_an_error(self):
         with self.assertRaises(protocol.ProtocolError):
             decode(action(99, b""))
+
+
+class RecordingTest(unittest.TestCase):
+    HEADER = b"ClientVersion:[0.0]|TransportVersion:[0]\n"
+
+    def load(self, actions):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "record_x.txt"
+            path.write_bytes(self.HEADER + actions)
+            return session.load(path)
+
+    @staticmethod
+    def raw(kind, payload):
+        return struct.pack("<HQ", kind, 0) + payload
+
+    def test_reads_actions_back_to_back(self):
+        loaded = self.load(
+            self.raw(25, text("bot-1") + text("EMOTE_HAPPY"))
+            + self.raw(34, text("Play_X"))
+            + self.raw(10, b"")
+        )
+        self.assertTrue(loaded.is_recording)
+        self.assertEqual(loaded.errors, [])
+        self.assertEqual(
+            [event.message.name for event in loaded.events],
+            ["Emote", "PlayVO", "Roll"],
+        )
+        self.assertEqual(loaded.events[0].message["emote"], "EMOTE_HAPPY")
+        self.assertIsNone(loaded.events[0].time)
+
+    def test_stops_with_an_error_at_unknown_or_cut_off_actions(self):
+        good = self.raw(10, b"")
+        for rest in (self.raw(99, b"") + good, good[:4]):
+            loaded = self.load(good + rest)
+            self.assertEqual(len(loaded.events), 1)
+            self.assertEqual(len(loaded.errors), 1)
+
+    def test_empty_recording_prints_nothing(self):
+        self.assertEqual(list(GameLog(self.load(b"")).lines()), [])
 
 
 class EnetTest(unittest.TestCase):

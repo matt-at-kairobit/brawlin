@@ -1,4 +1,4 @@
-"""python -m brawlin catalog <sharedassets1.assets> | log <capture.pcapng>"""
+"""python -m brawlin catalog <sharedassets1.assets> | log <capture or recording>"""
 
 import argparse
 import sys
@@ -14,8 +14,8 @@ def main() -> int:
     extract = commands.add_parser("catalog", help="extract cards from the install")
     extract.add_argument("assets", help="path to sharedassets1.assets")
     extract.add_argument("--out", default="data")
-    log = commands.add_parser("log", help="print a capture as a game log")
-    log.add_argument("capture")
+    log = commands.add_parser("log", help="print a game as a readable log")
+    log.add_argument("file", help="a .pcapng capture or the game's record_*.txt")
     log.add_argument("--cards", default="data/cards.json")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
@@ -29,7 +29,7 @@ def main() -> int:
     known = catalog.load(args.cards) if Path(args.cards).exists() else {}
     if not known:
         print("No card catalog; run the catalog command for names.", file=sys.stderr)
-    decoded = session.load(args.capture)
+    decoded = session.load(args.file)
     for line in GameLog(decoded, known).lines():
         print(line)
     print(

@@ -1,4 +1,9 @@
-"""Turn a capture into a list of timed, decoded messages."""
+"""Turn a packet capture or a game recording into a list of decoded messages.
+
+The client records every match as record_<guid>.txt: one line of version text,
+then the server's actions back to back. Recordings hold no client commands and
+no timing.
+"""
 
 from collections import Counter
 from dataclasses import dataclass, field
@@ -7,12 +12,14 @@ from pathlib import Path
 from . import netcode
 from .capture import read_datagrams
 from .enet import Receiver
-from .protocol import Message, ProtocolError, decode_named
+from .protocol import Message, ProtocolError, Reader, decode_named, read_action
+
+RECORDING_PREFIX = b"ClientVersion:["
 
 
 @dataclass(frozen=True)
 class Event:
-    time: float  # seconds since the first packet
+    time: float | None  # seconds since the first packet; None in recordings
     from_server: bool
     message: Message
 
@@ -24,9 +31,33 @@ class Session:
     skipped: Counter = field(default_factory=Counter)  # handshake, time sync
     duplicates: int = 0
     missing: int = 0
+    is_recording: bool = False
 
 
 def load(path: str | Path) -> Session:
+    """Load either kind of file, telling them apart by content."""
+    with open(path, "rb") as file:
+        start = file.read(len(RECORDING_PREFIX))
+    return _recording(path) if start == RECORDING_PREFIX else _capture(path)
+
+
+def _recording(path: str | Path) -> Session:
+    session = Session(is_recording=True)
+    _, _, actions = Path(path).read_bytes().partition(b"\n")
+    reader = Reader(actions)
+    while reader.offset < len(actions):
+        start = reader.offset
+        try:
+            message = read_action(reader)
+        except (ValueError, OverflowError) as error:
+            # Actions carry no length, so there is no way to skip a bad one.
+            session.errors.append(f"byte {start} of {len(actions)}: {error}")
+            break
+        session.events.append(Event(None, True, message))
+    return session
+
+
+def _capture(path: str | Path) -> Session:
     session = Session()
     receivers = {False: Receiver(), True: Receiver()}
     start = None
