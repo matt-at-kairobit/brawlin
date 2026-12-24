@@ -29,4 +29,7 @@ and exchanges messages. It has only been run against the fake server in `tests/`
 never the live one. It has no default address and does not log in: see
 [docs/login.md](docs/login.md) first, including asking the server's operator.
 
+`brawlin.state.GameState` turns the messages into the current game: shop, board,
+hand, treasures, gold, health and any pending choice.
+
 The protocol is documented in [docs/protocol.md](docs/protocol.md).
