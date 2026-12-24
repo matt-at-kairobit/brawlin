@@ -141,6 +141,21 @@ rules, checked against 166 recordings:
 - **Rejoining** a game starts with another ConnectionInfo, then all players, heroes
   and a full shop phase.
 
+## Losing the connection
+
+Read from the client's code (`MatchContext.onClientDisconnected`,
+`Connection.Reconnect`) and one recording of a real rejoin. The bot's version has only
+been tested against the fake server.
+
+- The client reconnects at once, to the same address and port with the same session
+  ticket. It does not ask for a new server.
+- It does not reconnect after the results or after conceding. If a new connection
+  drops before any game message arrives, it gives up.
+- The server keeps the seat, and the game goes on: in the recording the player left in
+  round 13 and came back in round 14 with the same board and treasures.
+- Not known: how long the seat is kept, what happens to a pending choice, and what the
+  server sends to a player who was knocked out while away.
+
 ## Choices and legal moves
 
 Checked against two captures with both sides and all the recordings; the code is

@@ -1,20 +1,23 @@
 """A bot that plays random legal moves until the game is over."""
 
+import contextlib
 import logging
 import random
-from time import perf_counter
+from time import perf_counter, sleep
 
 from . import protocol
 from .catalog import CardParams
-from .client import GameClient
+from .client import GameClient, Refused
 from .moves import Move, legal_moves
 from .state import GameState, Phase
 
 log = logging.getLogger(__name__)
 
 SETTLE = 0.3  # the server's answer is complete after this much silence
-ANSWER_TIMEOUT = 3.0
+ANSWER_TIMEOUT = 3.0  # must be well over transport.PING_INTERVAL
 PHASE_TIMEOUT = 180.0  # longest wait for a fight to finish
+GAME_TIMEOUT = 3600.0  # no game takes this long
+REJOIN_DELAYS = (2.0, 10.0, 30.0)  # one try after each, for the whole game
 MOVES_PER_TURN = 25  # locking and repositioning are free, so turns need an end
 
 
@@ -36,6 +39,8 @@ class RandomBot:
         answer_timeout: float = ANSWER_TIMEOUT,
         phase_timeout: float = PHASE_TIMEOUT,
         pace: float = 0.0,  # shortest time from one move to the next
+        game_timeout: float = GAME_TIMEOUT,
+        rejoin_delays: tuple[float, ...] = REJOIN_DELAYS,
     ):
         self.game, self.catalog = game, catalog
         self.rng = rng or random.Random()
@@ -44,29 +49,69 @@ class RandomBot:
         self._settle, self._answer_timeout = settle, answer_timeout
         self._phase_timeout = phase_timeout
         self._pace = pace
+        self._deadline = perf_counter() + game_timeout
+        self._rejoin_delays = list(rejoin_delays)
         self._moves_this_turn = 0
         self._round = 0
         self._applied = 0  # messages taken in so far
 
     def play(self) -> int:
         """Play to the end, leave, and return the placement."""
-        while self.state.phase is not Phase.OVER:
-            self._wait_for_turn()
-            if self.state.phase is Phase.OVER:
-                break
-            if self.state.round != self._round:
-                self._round, self._moves_this_turn = self.state.round, 0
-                self._record("turn start")
-            self._check_practice()
-            move = self.choose()
-            self._moves_this_turn += 1
-            if move.kind == "end turn":
-                self._record("turn end")
-            self._do(move)
+        try:
+            while self.state.phase is not Phase.OVER:
+                try:
+                    self._step()
+                except ConnectionError as error:
+                    self._rejoin(error)
+        except (Stuck, KeyboardInterrupt):
+            self._leave()  # rather than keep a seat nobody is playing
+            raise
         self._record("game over")
-        self.game.send(protocol.concede())  # how the client leaves the results
+        self._leave()  # how the client leaves the results
         log.info("game over, placement %s", self.state.placement)
         return self.state.placement
+
+    def _step(self) -> None:
+        """Wait until it is our turn, and make one move."""
+        self._wait_for_turn()
+        if self.state.phase is Phase.OVER:
+            return
+        if self.state.round < self._round:
+            raise Stuck("rejoined a different game")
+        if self.state.round != self._round:
+            self._round, self._moves_this_turn = self.state.round, 0
+            self._record("turn start")
+        self._check_practice()
+        move = self.choose()
+        self._moves_this_turn += 1
+        if move.kind == "end turn":
+            self._record("turn end")
+        self._do(move)
+
+    def _leave(self) -> None:
+        with contextlib.suppress(ConnectionError):  # then we have left already
+            self.game.send(protocol.concede())
+
+    def _rejoin(self, error: ConnectionError) -> None:
+        """Get back into the game after losing the connection, or raise."""
+        with contextlib.suppress(ConnectionError):
+            self._listen(0)  # what arrived before the connection was lost
+        while self.state.phase is not Phase.OVER:
+            if not self._rejoin_delays:
+                raise error
+            delay = self._rejoin_delays.pop(0)
+            log.warning("connection lost (%s), rejoining in %g s", error, delay)
+            self.game.journal.write("rejoin", reason=str(error), delay=delay)
+            sleep(delay)
+            try:
+                self.game.reconnect()
+            except Refused:
+                raise  # the server is there and does not want us: do not insist
+            except OSError as failure:
+                error = failure
+            else:
+                self.state = GameState()  # the server sends everything again
+                return
 
     def choose(self) -> Move:
         moves = legal_moves(self.state, self.catalog)
@@ -100,7 +145,11 @@ class RandomBot:
         earliest = perf_counter() + self._pace
         for command in move.commands:
             self.game.send(command)
-        answered = self._listen(self._answer_timeout)
+        while not (answered := self._listen(self._answer_timeout)):
+            # Silence only means "ignored" while the connection works. If not,
+            # wait for it to recover, or for poll() to say that it is lost.
+            if not self.game.undelivered:
+                break
         while (left := earliest - perf_counter()) > 0:
             answered |= self._listen(left)
         if answered:
@@ -133,7 +182,11 @@ class RandomBot:
             for message in messages:
                 self.state.apply(message)
                 self._applied += 1
+            if perf_counter() >= self._deadline:
+                break
             messages = self.game.poll(self._settle)
+        if perf_counter() >= self._deadline and self.state.phase is not Phase.OVER:
+            raise Stuck("the game is taking too long")
         return heard
 
     def describe(self, move: Move) -> str:

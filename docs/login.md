@@ -82,8 +82,10 @@ there, on these terms:
 The code keeps to them: `login.py` can only ask for Practice and only accepts the
 community server's address, `RandomBot` leaves if a second person is in the game
 (Practice opponents are always `bot-1` to `bot-7`), and `python -m brawlin play`
-plays one game with at least three seconds between moves, without retrying. That is
-about as fast as the person in our captures.
+plays one game with at least three seconds between moves, about as fast as
+the person in our captures. Logins are never retried. A lost game connection is
+rejoined at most three times per game, after 2, 10 and 30 seconds, and not at all if
+the server turns the bot away.
 
 ## Still unknown
 

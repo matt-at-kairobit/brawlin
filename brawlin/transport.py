@@ -45,6 +45,7 @@ class Link:
     def __init__(self, now: float, connect_id: int | None = None):
         self.state = State.CONNECTING
         self.reason = ""  # why it closed
+        self.closed_by_server = False
         self.dropped = 0  # malformed or stray datagrams
         self.resends = 0
         self.round_trip = FIRST_ROUND_TRIP
@@ -127,6 +128,7 @@ class Link:
                 self._acknowledged(command, now)
             elif command.kind == enet.DISCONNECT:
                 code = struct.unpack_from(">I", command.header, 4)[0]
+                self.closed_by_server = True
                 self._close(f"closed by the server (code {code})")
                 break
             else:

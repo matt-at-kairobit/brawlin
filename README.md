@@ -49,6 +49,10 @@ like a password. `play` plays one Practice game on the community server with ran
 moves, at least three seconds apart. The operator allows Practice mode only: see
 [docs/login.md](docs/login.md#permission-and-limits) for the terms.
 
+If the connection drops, the bot rejoins the same game, at most three times. It leaves
+and stops with an error when the server turns it away, stops answering, puts it in
+another game, or the game passes an hour. Ctrl+C leaves the game too.
+
 ## Game logs
 
 `brawlin.journal.Journal` writes a bot's game to `logs/` as JSON lines, one file per
