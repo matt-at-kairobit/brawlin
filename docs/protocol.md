@@ -121,7 +121,27 @@ this action, with placement 2 and full health.
 Combat is scripted by the server: every attack, damage and death is sent, so the
 client simulates nothing.
 
-## 5. Game recordings
+## 5. How state changes
+
+[`state.py`](../brawlin/state.py) keeps the current game up to date using these
+rules, checked against 166 recordings:
+
+- **Shop phase:** the server sends every card we own again, with the same ids, so
+  anything not sent again is gone. Heroes are only sent when they change.
+- **Combat is decided before it is shown:** the players in EnterBrawlPhase already
+  have their health from after the fight. Their gold is from the end of the shop.
+- **Combat cards** are copies with new ids. They are never cleaned up, only abandoned.
+- **`movable`** says whether we can use a card now. A shop card we cannot afford is
+  never movable, but an affordable one may still be blocked for other reasons.
+- **`valid targets`** lists what a spell can be cast on; null means it takes none.
+- **Choices:** taking a card creates it with the same id. Skipping only shows up as
+  a gold change equal to the skip value. When a treasure replaces another, the old
+  one is removed first, and that can pay gold too.
+- **Changing hero** mid-game gives the hero a new id.
+- **Rejoining** a game starts with another ConnectionInfo, then all players, heroes
+  and a full shop phase.
+
+## 6. Game recordings
 
 The client writes every match to `record_<guid>.txt` in
 `%USERPROFILE%\AppData\LocalLow\Good Luck Games\Storybook Brawl`: one line of
@@ -144,7 +164,7 @@ On the one capture that has both sides, the actions worked out this way match th
 player's real commands exactly. **Recordings contain the session ticket**, so do not
 share them.
 
-## 6. Card catalog
+## 7. Card catalog
 
 A card's `template` is the `UUID` of its `CardParams` record in
 `sharedassets1.assets`. The list holds 422 records, 7 of them blank placeholders.

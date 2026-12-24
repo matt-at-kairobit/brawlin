@@ -16,6 +16,8 @@ from brawlin.capture import read_datagrams
 from brawlin.client import GameClient
 from brawlin.enet import Receiver
 from brawlin.gamelog import GameLog
+from brawlin.protocol import NO_GUID, Zone
+from brawlin.state import GameState, Phase
 from brawlin.transport import Link, State
 from tests.fake_server import FakeServer
 
@@ -91,6 +93,31 @@ class CaptureTest(unittest.TestCase):
             recording = session.Session(server, is_recording=True)
             self.assertTrue(actions(loaded))
             self.assertEqual(actions(recording), actions(loaded))
+
+    def test_state_knows_every_card_the_player_clicked(self):
+        for path in self.each():
+            state, clicks = GameState(), Counter()
+            for event in session.load(path).events:
+                message = event.message
+                if event.from_server:
+                    state.apply(message)
+                    continue
+                clicks[message.name] += 1
+                if message.name in ("SelectChoice", "ConfirmChoice"):
+                    self.assertIn(message["card"], [c.id for c in state.choice.cards])
+                elif message.name in ("MoveCard", "CastSpell", "SellCard"):
+                    card = state.cards[message["card"]]
+                    self.assertIs(state.zone(card.zone)[card.slot], card)
+                    self.assertTrue(card.movable)
+                    if card.zone == Zone.SHOP:
+                        self.assertLessEqual(card.cost, state.gold)
+                    if message.fields.get("target", NO_GUID) != NO_GUID:
+                        self.assertIn(message["target"], card.valid_targets)
+                        self.assertIsNotNone(state.find(message["target"]))
+                if message.name != "Concede":
+                    phases = (Phase.SHOP, Phase.HERO)
+                    self.assertIn(state.phase, phases, message.name)
+            self.assertGreater(clicks["MoveCard"], 10)
 
     def test_gold_ledger_balances(self):
         """Gold changes match card costs and never overdraw."""
@@ -224,3 +251,48 @@ class RecordingsTest(unittest.TestCase):
                 self.assertEqual(loaded.errors, [])
                 for line in GameLog(loaded).lines():
                     self.assertNotRegex(line, "[0-9a-f]{40}")  # session ticket
+
+    def test_state_stays_consistent_in_every_recording(self):
+        checked = Counter()
+        for path in RECORDINGS:
+            with self.subTest(path.name):
+                state = GameState()
+                messages = [e.message for e in session.load(path).events]
+                for message, after in zip(messages, [*messages[1:], None]):
+                    name = message.name
+                    if state.phase is Phase.SHOP and name == "MoveCard":
+                        # Everything that moves is known, except spent spells.
+                        known = message["card"] in state.cards
+                        self.assertEqual(known, message["zone"] != Zone.SPELL)
+                    if name == "EnterBrawlPhase":
+                        # The server states our gold after a whole turn's
+                        # spending. (Its health is already the one after combat.)
+                        for field in (
+                            "gold", "level", "experience", "next_level_experience",
+                            "hero_id", "hero_template",
+                        ):  # fmt: skip
+                            said = getattr(message["first"], field)
+                            self.assertEqual(said, getattr(state.player, field), field)
+                    state.apply(message)
+                    if name == "AddPlayer" and message["player"].id == state.me:
+                        self.assertEqual(message["player"], state.player)
+                        checked["player"] += 1
+                    self.assertGreaterEqual(state.gold, 0)
+                    if state.phase is not Phase.SHOP or not after:
+                        continue
+                    # Between actions, the server only lets us use what we can
+                    # afford: an outside check on our gold and the card costs.
+                    if after.name == "EnterBrawlPhase":
+                        for card in state.shop.values():
+                            if card.movable:
+                                self.assertLessEqual(card.cost, state.gold)
+                                checked["affordable"] += 1
+                        spots = Counter((c.zone, c.slot) for c in state.cards.values())
+                        self.assertEqual([s for s, n in spots.items() if n > 1], [])
+                        self.assertIsNotNone(state.hero)
+                        checked["table"] += 1
+                if messages[-1].name == "EnterResultsPhase":
+                    self.assertIs(state.phase, Phase.OVER)
+        self.assertGreater(checked["player"], 0)
+        self.assertGreater(checked["affordable"], 0)
+        self.assertGreater(checked["table"], 0)
