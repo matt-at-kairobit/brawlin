@@ -28,7 +28,7 @@ class Event:
 class Session:
     events: list[Event] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
-    skipped: Counter = field(default_factory=Counter)  # handshake, time sync
+    skipped: Counter = field(default_factory=Counter)  # handshake, snapshots
     duplicates: int = 0
     missing: int = 0
     is_recording: bool = False

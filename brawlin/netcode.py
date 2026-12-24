@@ -6,7 +6,10 @@ from typing import Iterator
 CONNECTION_APPROVED = 2
 CONNECTION_REQUEST = 3
 NAMED_MESSAGE = 6
-TIME_SYNC = 12
+SNAPSHOT = 12
+
+TICK_RATE = 30
+CONFIG_HASH = bytes.fromhex("5fe07c618a2f59d2")  # client 0.74.16
 
 _MASK = 0xFFFFFFFF
 _P1, _P2, _P3, _P4, _P5 = 0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D, 0x27D4EB2F, 0x165667B1
@@ -69,6 +72,20 @@ def split_batch(data: bytes) -> Iterator[tuple[int, bytes]]:
         raise ValueError(f"{len(data) - offset} unread bytes after batch")
 
 
+def build(kind: int, body: bytes) -> bytes:
+    """A batch holding one message."""
+    return b"\x01\x00" + pack_uint(kind) + pack_uint(len(body)) + body
+
+
 def build_named(name: str, payload: bytes) -> bytes:
-    body = struct.pack("<Q", xxhash32(name.encode())) + payload
-    return b"\x01\x00" + pack_uint(NAMED_MESSAGE) + pack_uint(len(body)) + body
+    return build(NAMED_MESSAGE, struct.pack("<Q", xxhash32(name.encode())) + payload)
+
+
+def build_connection_request(token: str) -> bytes:
+    data = token.encode("ascii")
+    return build(CONNECTION_REQUEST, CONFIG_HASH + struct.pack("<i", len(data)) + data)
+
+
+def build_snapshot(tick: int, sequence: int) -> bytes:
+    """An empty snapshot: the game sends one per tick and never fills it."""
+    return build(SNAPSHOT, struct.pack("<iH12x", tick, sequence & 0xFFFF))

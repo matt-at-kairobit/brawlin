@@ -8,7 +8,8 @@ metadata. Layouts were then checked against one full practice game (2026-12-14):
 all 1,418 named messages decode with no unread bytes. Anything weaker is listed
 under [Open questions](#open-questions).
 
-The code is the exact reference: [`enet.py`](../brawlin/enet.py),
+The code is the exact reference: [`transport.py`](../brawlin/transport.py),
+[`enet.py`](../brawlin/enet.py),
 [`netcode.py`](../brawlin/netcode.py), [`protocol.py`](../brawlin/protocol.py).
 
 ## 1. Transport: ENet
@@ -22,10 +23,14 @@ interoperate unchanged.
 | Connect | 1 channel, MTU 1280, window 65536, unlimited bandwidth |
 | Throttle | interval 5000, acceleration 2, deceleration 2 |
 | Handshake | client CONNECT, server VERIFY, client ACK |
+| Addressing | VERIFY assigns a peer id and a 2-bit session number; every later client header is `peer \| session << 12` |
+| ACK | echoes the sequence and the 16-bit send time; repeats are acknowledged again |
+| Resend | after round trip + 4 × variance, doubling each time |
+| Give up | 32× the first delay and at least 5 s, or 30 s |
 | Game messages | reliable, channel 0, sequence starts at 1 |
 | Large messages | reliable fragments, joined before decoding |
-| Keep-alive | client PING about every 0.6 s |
-| Close | client DISCONNECT |
+| Keep-alive | client PING after 0.5 s without hearing from the server |
+| Close | client DISCONNECT, sent once |
 
 ## 2. Envelope: Unity Netcode for GameObjects
 
@@ -38,10 +43,10 @@ A packed integer is `(value << 2 | extra bytes)`, little-endian, 1 to 4 bytes.
 
 | Type | Meaning | Body |
 |---|---|---|
-| 2 | Connection approved (server) | 16 bytes |
+| 2 | Connection approved (server) | u64 client id, i32 tick, i32 scene object count |
 | 3 | Connection request (client) | u64 config hash, i32 length, ASCII session token |
 | 6 | Named message | u64 name hash, payload |
-| 12 | Time sync (client, unsequenced, about 29/s) | i32 tick, i32 previous tick, 10 zero bytes |
+| 12 | Snapshot (client, unsequenced, one per tick, 30/s) | i32 tick, u16 sequence from 0, 12 zero bytes (empty lists) |
 
 The name hash is xxHash32 of the message name, widened to 64 bits.
 

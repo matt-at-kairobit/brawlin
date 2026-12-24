@@ -67,11 +67,14 @@ class Receiver:
 
     def feed(self, data: bytes) -> Iterator[bytes]:
         for command in parse_packet(data):
-            self.commands[command.kind] += 1
-            if command.kind in (UNSEQUENCED, UNRELIABLE):
-                yield command.payload
-            elif command.kind in (RELIABLE, FRAGMENT):
-                yield from self._reliable(command)
+            yield from self.accept(command)
+
+    def accept(self, command: Command) -> Iterator[bytes]:
+        self.commands[command.kind] += 1
+        if command.kind in (UNSEQUENCED, UNRELIABLE):
+            yield command.payload
+        elif command.kind in (RELIABLE, FRAGMENT):
+            yield from self._reliable(command)
 
     def _reliable(self, command: Command) -> Iterator[bytes]:
         channel = command.channel
