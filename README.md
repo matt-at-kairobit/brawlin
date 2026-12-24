@@ -19,21 +19,50 @@ python -m brawlin log "$env:USERPROFILE\AppData\LocalLow\Good Luck Games\Storybo
 python -m unittest
 ```
 
-`captures/` and `data/` are git-ignored. **Captures and the game's
+`captures/`, `logs/` and `data/` are git-ignored. **Captures and the game's
 recordings contain your login token**, so do not commit or share them.
 
 ## Client
 
 `brawlin.client.GameClient` connects to a game server, keeps the connection alive
-and exchanges messages. It has only been run against the fake server in `tests/`,
-never the live one. It has no default address and does not log in: see
-[docs/login.md](docs/login.md) first, including asking the server's operator.
+and exchanges messages. The tests run it against the fake server in `tests/`, never
+the live one.
 
 `brawlin.state.GameState` turns the messages into the current game: shop, board,
 hand, treasures, gold, health and any pending choice.
 
 `brawlin.moves.legal_moves` lists every legal move in that state, and
-`brawlin.bot.RandomBot` plays random ones until the game ends. The bot has only
-played the simulated game in `tests/fake_game.py`.
+`brawlin.bot.RandomBot` plays random ones until the game ends. The tests
+use the simulated game in `tests/fake_game.py`; it has also played one live Practice
+game.
+
+## Playing a Practice game
+
+```powershell
+python -m brawlin login   # once: asks for the bot account's email and password
+python -m brawlin play
+```
+
+`login` signs in and saves a login token in `data/bot-account.txt`, as the game's
+"remember me" does. The password is not saved. Keep the token file private: it works
+like a password. `play` plays one Practice game on the community server with random
+moves, at least three seconds apart. The operator allows Practice mode only: see
+[docs/login.md](docs/login.md#permission-and-limits) for the terms.
+
+## Game logs
+
+`brawlin.journal.Journal` writes a bot's game to `logs/` as JSON lines, one file per
+game: every message received and sent (raw hex and decoded), the full state at the
+start and end of each turn, each move the bot chose, and the outcome.
+
+```python
+with Journal.create("logs", cards) as journal:
+    with GameClient(host, port, token, journal=journal) as game:
+        RandomBot(game, cards).play()
+```
+
+`python -m brawlin log logs\<file>.jsonl` prints one as a readable game.
+`journal.replay(path)` rebuilds the state at each turn from the raw messages, offline.
+The login token is masked, but player names are not. `logs/` is git-ignored.
 
 The protocol is documented in [docs/protocol.md](docs/protocol.md).

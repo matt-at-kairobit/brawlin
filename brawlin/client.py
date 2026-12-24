@@ -16,6 +16,7 @@ import struct
 from time import perf_counter
 
 from . import netcode
+from .journal import Journal
 from .protocol import Message, decode_named
 from .transport import Link, State
 
@@ -23,7 +24,16 @@ from .transport import Link, State
 class GameClient:
     """Call poll() at least once a second: it also does the heartbeats."""
 
-    def __init__(self, host: str, port: int, token: str, timeout: float = 10.0):
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        token: str,
+        timeout: float = 10.0,
+        journal: Journal | None = None,  # where to log the game
+    ):
+        self.journal = journal or Journal()
+        self.journal.hide(token)
         self.client_id: int | None = None  # set once the server lets us in
         self.errors: list[str] = []  # messages that could not be decoded
         self._waiting: list[Message] = []  # received while still connecting
@@ -59,6 +69,8 @@ class GameClient:
     def send(self, batch: bytes) -> None:
         """Send a command built by one of the protocol functions."""
         self._link.send(batch)
+        for _, body in netcode.split_batch(batch):
+            self.journal.sent(body)
         self._read()
         self._flush()
 
@@ -135,7 +147,7 @@ class GameClient:
             for kind, body in netcode.split_batch(batch):
                 self._message(kind, body)
         except (ValueError, IndexError, struct.error) as error:
-            self.errors.append(f"bad batch: {error}")
+            self._error(f"bad batch: {error}", batch)
 
     def _message(self, kind: int, body: bytes) -> None:
         if kind == netcode.CONNECTION_APPROVED:
@@ -144,11 +156,18 @@ class GameClient:
             self._joined = perf_counter()
         elif kind == netcode.NAMED_MESSAGE:
             try:
-                self._waiting.append(decode_named(body)[1])
+                message = decode_named(body)[1]
             except (ValueError, IndexError, OverflowError) as error:
-                self.errors.append(str(error))
+                self._error(str(error), body)
+            else:
+                self.journal.received(body)
+                self._waiting.append(message)
         else:
-            self.errors.append(f"unexpected netcode message type {kind}")
+            self._error(f"unexpected netcode message type {kind}", body)
+
+    def _error(self, text: str, raw: bytes) -> None:
+        self.errors.append(text)
+        self.journal.error(text, raw)
 
     def _flush(self) -> None:
         now = perf_counter()

@@ -1,11 +1,19 @@
-"""python -m brawlin catalog <sharedassets1.assets> | log <capture or recording>"""
+"""python -m brawlin catalog <sharedassets1.assets> | log <capture, recording or bot log> | login | play"""
 
 import argparse
+import getpass
+import logging
 import sys
 from pathlib import Path
 
-from . import catalog, session
+from . import catalog, login, session
+from .bot import NotPractice, RandomBot, Stuck
+from .client import GameClient
 from .gamelog import GameLog
+from .journal import Journal
+
+ACCOUNT = "data/bot-account.txt"
+PACE = 3.0  # seconds between moves, about as fast as a person in our captures
 
 
 def main() -> int:
@@ -15,8 +23,14 @@ def main() -> int:
     extract.add_argument("assets", help="path to sharedassets1.assets")
     extract.add_argument("--out", default="data")
     log = commands.add_parser("log", help="print a game as a readable log")
-    log.add_argument("file", help="a .pcapng capture or the game's record_*.txt")
+    log.add_argument("file", help="a .pcapng capture, record_*.txt, or bot .jsonl")
     log.add_argument("--cards", default="data/cards.json")
+    play = commands.add_parser("play", help="play one Practice game on the server")
+    play.add_argument("--cards", default="data/cards.json")
+    play.add_argument("--logs", default="logs")
+    sign_in = commands.add_parser("login", help="sign the bot's account in, once")
+    for command in (play, sign_in):
+        command.add_argument("--account", default=ACCOUNT, help="login token file")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
 
@@ -25,6 +39,10 @@ def main() -> int:
         catalog.save(cards, args.out)
         print(f"{len(cards)} cards written to {args.out}")
         return 0
+    if args.command == "play":
+        return _play(args)
+    if args.command == "login":
+        return _login(args)
 
     known = catalog.load(args.cards) if Path(args.cards).exists() else {}
     if not known:
@@ -40,6 +58,46 @@ def main() -> int:
     for error in decoded.errors:
         print(f"  {error}", file=sys.stderr)
     return 1 if decoded.errors or decoded.missing else 0
+
+
+def _login(args: argparse.Namespace) -> int:
+    if not sys.stdin.isatty():
+        # Otherwise getpass could show the password, or take it from a script.
+        print("Run this in a terminal and type the password there.", file=sys.stderr)
+        return 1
+    print("Sign in with the bot's account. The password is not shown or saved.")
+    try:
+        login.remember(input("Email: ").strip(), getpass.getpass(), args.account)
+    except (EOFError, KeyboardInterrupt):
+        print("\nCancelled.", file=sys.stderr)
+        return 1
+    except (login.LoginError, OSError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    print(f"Signed in. A login token is saved in {args.account}: keep it private.")
+    return 0
+
+
+def _play(args: argparse.Namespace) -> int:
+    """One game and no retries: running it again is up to the user."""
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    if not Path(args.cards).exists():
+        print("No card catalog; run the catalog command first.", file=sys.stderr)
+        return 1
+    cards = catalog.load(args.cards)
+    try:
+        account = login.log_in(args.account)
+        host, port = login.request_practice(account)
+        with Journal.create(args.logs, cards) as journal:
+            print(f"Logging to {journal.path}")
+            ticket = account.session_ticket
+            with GameClient(host, port, ticket, journal=journal) as game:
+                placement = RandomBot(game, cards, pace=PACE).play()
+    except (login.LoginError, NotPractice, Stuck, OSError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    print(f"Finished in place {placement}")
+    return 0
 
 
 if __name__ == "__main__":
