@@ -30,8 +30,9 @@ class Choice:
     text: str
     can_skip: bool
     skip_value: int  # gold paid for skipping
-    cards: tuple[Card, ...]
+    cards: tuple[Card, ...]  # only those we may pick
     replaceable: tuple[Card, ...] = ()
+    not_owned: tuple[Card, ...] = ()  # heroes that would have to be bought
 
 
 class GameState:
@@ -115,8 +116,9 @@ class GameState:
 
     def _on_presentherodiscover(self, message: Message) -> None:
         self.phase = Phase.HERO
-        cards = tuple(choice["card"] for choice in message["choices"])
-        self.choice = Choice(message["text"], message["can_skip"], 0, cards)
+        cards = tuple(c["card"] for c in message["choices"] if c["owned"])
+        others = tuple(c["card"] for c in message["choices"] if not c["owned"])
+        self.choice = Choice(message["text"], message["can_skip"], 0, cards, (), others)
 
     def _on_entershopphase(self, message: Message) -> None:
         player = message["player"]
@@ -127,7 +129,7 @@ class GameState:
         self.shop_locked = False
         if self.hero is None and self.choice:
             # The hero we picked is not sent again, only named.
-            for card in self.choice.cards:
+            for card in self.choice.cards + self.choice.not_owned:
                 if card.id == player.hero_id:
                     self.heroes[self.me] = card
         self.choice = None

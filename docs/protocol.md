@@ -63,7 +63,7 @@ Each payload starts with 8 zero bytes.
 | `Lock` | bool | freeze or unfreeze the shop |
 | `Brawl` | none | end the shop turn |
 | `SelectChoice` | guid, 1 zero byte | highlight a hero or treasure |
-| `ConfirmChoice` | guid, 18 zero bytes | take it |
+| `ConfirmChoice` | guid, guid of the treasure it replaces or zeros, u8 skip, 1 zero byte | take it, or skip |
 | `Concede` | none | leave |
 
 This replaces the earlier notes, which read the packed length as part of a 4-byte
@@ -141,6 +141,22 @@ rules, checked against 166 recordings:
 - **Rejoining** a game starts with another ConnectionInfo, then all players, heroes
   and a full shop phase.
 
+## Choices and legal moves
+
+Checked against two captures with both sides and all the recordings; the code is
+[`moves.py`](../brawlin/moves.py).
+
+- **Taking a card** is `SelectChoice` then `ConfirmChoice`. With three treasures
+  held, `ConfirmChoice` also names the one to replace.
+- **Skipping** is a single `ConfirmChoice` with no card and the skip byte set.
+- **Buying** works while there is a free slot on the board or in hand; a card in the
+  way is pushed aside. With no room, only a card that completes a triple can be
+  bought, into the hand.
+- **Moving a card from the board onto an occupied hand slot** is refused: the server
+  answers with a MoveCard back to where it was. This was seen once.
+- **At the end of a game** the client sends `Concede` to leave the results screen.
+- **Two matches in one capture** are two connections, and sequence numbers restart.
+
 ## 6. Game recordings
 
 The client writes every match to `record_<guid>.txt` in
@@ -160,8 +176,8 @@ actions from the server's side:
 | Paid roll | ModifyGold, then Roll |
 | Freeze | UpdateLocked |
 
-On the one capture that has both sides, the actions worked out this way match the
-player's real commands exactly. **Recordings contain the session ticket**, so do not
+On the two captures that have both sides, the actions worked out this way match the
+player's real commands, apart from choices and moves the server put back. **Recordings contain the session ticket**, so do not
 share them.
 
 ## 7. Card catalog
@@ -179,4 +195,6 @@ the other two were the same card, Crafty, offered at 4/4 instead of 2/2.
 - **Action 35** follows every EnterBrawlPhase, always 0, and matches no known class.
 - **Subtype and keyword overrides** have always been null. 16-bit elements are
   assumed from the catalog format.
-- **`SelectChoice` and `ConfirmChoice` padding** has only been seen as zeros.
+- **The last byte of `SelectChoice` and `ConfirmChoice`** has only been seen as zero.
+- **Casting a spell from hand** has only been seen from the server's side, in
+  recordings. The bot assumes it uses `CastSpell`, as from the shop.

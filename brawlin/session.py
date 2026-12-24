@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import netcode
 from .capture import read_datagrams
-from .enet import Receiver
+from .enet import CONNECT, Receiver, parse_packet
 from .protocol import Message, ProtocolError, Reader, decode_named, read_action
 
 RECORDING_PREFIX = b"ClientVersion:["
@@ -60,20 +60,36 @@ def _recording(path: str | Path) -> Session:
 def _capture(path: str | Path) -> Session:
     session = Session()
     receivers = {False: Receiver(), True: Receiver()}
-    start = None
+    start = connection = None
     for datagram in read_datagrams(path):
         start = datagram.time if start is None else start
         time = datagram.time - start
         try:
+            if not datagram.from_server:
+                opened = _connect_id(datagram.payload)
+                if opened and opened != connection:
+                    # A new match: sequence numbers start over on both sides.
+                    connection = opened
+                    _close(session, receivers)
+                    receivers = {False: Receiver(), True: Receiver()}
             batches = list(receivers[datagram.from_server].feed(datagram.payload))
         except ValueError as error:
             session.errors.append(f"{time:.2f}s: {error}")
             continue
         for batch in batches:
             _decode(session, time, datagram.from_server, batch)
-    session.duplicates = sum(r.duplicates for r in receivers.values())
-    session.missing = sum(r.missing for r in receivers.values())
+    _close(session, receivers)
     return session
+
+
+def _connect_id(payload: bytes) -> bytes | None:
+    first = next(parse_packet(payload), None)
+    return first.header[40:44] if first and first.kind == CONNECT else None
+
+
+def _close(session: Session, receivers: dict[bool, Receiver]) -> None:
+    session.duplicates += sum(r.duplicates for r in receivers.values())
+    session.missing += sum(r.missing for r in receivers.values())
 
 
 def _decode(session: Session, time: float, from_server: bool, batch: bytes) -> None:

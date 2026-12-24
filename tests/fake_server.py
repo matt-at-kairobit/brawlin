@@ -25,9 +25,10 @@ def action(kind, payload=b""):
 
 
 class FakeServer:
-    def __init__(self, token, script=(), replies=None, loss=0.0, seed=1):
+    def __init__(self, token, script=(), replies=None, loss=0.0, seed=1, game=None):
         self.token = token
         self.replies = replies or {}  # client command -> batches to answer with
+        self.game = game  # or a FakeGame that decides the answers
         self.loss = loss
         self.commands = []  # decoded client commands, in order
         self.snapshots = []  # (tick, sequence)
@@ -171,7 +172,7 @@ class FakeServer:
             if size != len(self.token):
                 self.problems.append("bad token length")
             self.say(b"\x01\x00\x08\x40" + struct.pack("<Qii", 1, 0, 0))
-            for batch in self._script:
+            for batch in self.game.start() if self.game else self._script:
                 self.say(batch)
         elif kind == netcode.SNAPSHOT:
             tick, sequence = struct.unpack_from("<iH", body)
@@ -179,5 +180,6 @@ class FakeServer:
         else:
             name = protocol.decode_named(body)[1]
             self.commands.append(name)
-            for batch in self.replies.get(name.name, ()):
+            answers = self.replies.get(name.name, ())
+            for batch in self.game.command(name) if self.game else answers:
                 self.say(batch)

@@ -204,10 +204,11 @@ class ClientTest(unittest.TestCase):
                 start = time.perf_counter()
                 while time.perf_counter() - start < 2:
                     self.assertEqual(game.poll(0.1), [])
+            due = (time.perf_counter() - start) * 30
         ticks, sequences = zip(*server.snapshots)
         self.assertEqual(list(sequences), list(range(len(sequences))))
-        self.assertTrue(50 <= len(ticks) <= 61, len(ticks))
-        self.assertTrue(55 <= ticks[-1] <= 61, ticks[-1])
+        self.assertTrue(50 <= len(ticks) <= due + 1, (len(ticks), due))
+        self.assertTrue(due - 5 <= ticks[-1] <= due + 1, (ticks[-1], due))
         self.assertTrue(2 <= server.pings <= 4, server.pings)
         self.assertEqual(server.problems, [])
 
