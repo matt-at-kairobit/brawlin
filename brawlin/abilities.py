@@ -797,7 +797,8 @@ def named(fight: Fight, name: str, **stats: int) -> CardParams:
 
 
 def plain(fight: Fight, params: CardParams) -> CardParams:
-    return named(fight, params.name) if params.golden else params
+    known = fight.cards.plain.get(params.name)  # Triply is always golden
+    return named(fight, params.name) if params.golden and known else params
 
 
 def pool(

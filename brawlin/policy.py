@@ -76,8 +76,15 @@ DISCOUNT = "Reduce the cost of all characters in the shop"
 class ShopPolicy:
     evaluator = Evaluator
 
-    def __init__(self, catalog: dict[int, CardParams], rng: random.Random | None = None):
+    def __init__(
+        self,
+        catalog: dict[int, CardParams],
+        rng: random.Random | None = None,
+        weights: dict[str, float] | None = None,
+    ):
+        """`weights` are changes to the usual ones, for trying them out."""
         self.catalog = catalog
+        self.weights = WEIGHTS | (weights or {})
         self.rate = self.evaluator(catalog)
         self.rng = rng or random.Random()
         self._round = 0
@@ -114,12 +121,13 @@ class ShopPolicy:
         options = buys + casts
         for move in moves:
             if move.kind == "roll":
-                value = WEIGHTS["roll"] + WEIGHTS["roll round"] * _progress(state)
+                late = self.weights["roll round"] * _progress(state)
+                value = self.weights["roll"] + late
                 if any(
                     c.cost > state.gold and (c.makes_pair or c.makes_triple)
                     for c in self._characters(state.shop)
                 ):
-                    value += WEIGHTS["roll wanted"]
+                    value += self.weights["roll wanted"]
                 options.append((value, move))
         return options
 
@@ -196,7 +204,7 @@ class ShopPolicy:
             value = self._price(card, state) + self.appeal(card, state)
             gain = self.rate.gain(card, state)
             grows = GROWS_FOR * GROWS.get(self.catalog[card.template].name, 0)
-            value += WEIGHTS["strength"] * (gain + grows) / usual
+            value += self.weights["strength"] * (gain + grows) / usual
             places = {
                 (m.zone, m.slot): m
                 for m in moves
@@ -211,13 +219,13 @@ class ShopPolicy:
             else:
                 needed = full and card.cost <= state.gold + SALE
             if needed and (sale := self._sale(state, moves, keep=card)):
-                yield value + WEIGHTS["must sell"], sale, gain
+                yield value + self.weights["must sell"], sale, gain
 
     def _price(self, card: Card, state: GameState) -> float:
         """What a character's level and cost say about it."""
         level = self.catalog[card.template].level
-        value = WEIGHTS["level"] * level + WEIGHTS["cost"] * card.cost
-        return value + WEIGHTS["level early"] * level * (state.level < TIERS_END)
+        value = self.weights["level"] * level + self.weights["cost"] * card.cost
+        return value + self.weights["level early"] * level * (state.level < TIERS_END)
 
     def appeal(self, card: Card, state: GameState) -> float:
         """What makes a character better or worse than others of its level."""
@@ -226,18 +234,18 @@ class ShopPolicy:
         if state.level < TIERS_END:
             # Later our player buys Golden Chickens only to sell them again.
             value = HABITS["characters below level 4"].get(params.name, value)
-            value += WEIGHTS["tier"] * TIERS.get(params.name, 0)
-        value += WEIGHTS["pair"] * card.makes_pair
-        value += WEIGHTS["triple"] * card.makes_triple
+            value += self.weights["tier"] * TIERS.get(params.name, 0)
+        value += self.weights["pair"] * card.makes_pair
+        value += self.weights["triple"] * card.makes_triple
         # Good and Evil are on nearly every card, so sharing them says little.
         others = [self.rate.unit(c).tribes for c in self._characters(state.board)]
         tribes = self.rate.unit(card).tribes - {"Good", "Evil"}
         shared = max((sum(t in o for o in others) for t in tribes), default=0)
-        value += WEIGHTS["tribe"] * shared
+        value += self.weights["tribe"] * shared
         if "Quest:" in plain_text(params.text):
             needed = tribes_needed(params.text)
             if not needed or any(needed & tribes for tribes in others):
-                value += WEIGHTS["quest"] * max(0, 1 - state.round / QUEST_ENDS)
+                value += self.weights["quest"] * max(0, 1 - state.round / QUEST_ENDS)
         return value
 
     def _place(self, card: Card, state: GameState, places: dict) -> Move | None:
@@ -277,7 +285,7 @@ class ShopPolicy:
             value += KEEP_LEVEL * unit.params.level + KEEP_ON_BOARD * here
             value += KEEP_PAIR * (copies[card.template] > 1)
             if found := _RESALE.search(plain_text(unit.params.text)):
-                value += WEIGHTS["cost"] * (int(found[1]) - SALE)
+                value += self.weights["cost"] * (int(found[1]) - SALE)
             shared = [tribes[t] - here for t in unit.tribes - {"Good", "Evil"}]
             return value + KEEP_TRIBE * max(shared, default=0)
 
@@ -311,11 +319,12 @@ class ShopPolicy:
                 move.target.zone == Zone.CHARACTER
             ):  # fmt: skip
                 continue  # nothing to spare
-            value = WEIGHTS["cast"] + WEIGHTS["cast round"] * _progress(state)
+            value = self.weights["cast"] + self.weights["cast round"] * _progress(state)
             value += HABITS["spells"].get(self.catalog[card.template].name, 0.0)
-            value += WEIGHTS["cast loved"] * loved
-            value += WEIGHTS["cast xp"] * ("XP" in text)
-            value += WEIGHTS["cast free"] * (card.cost == 0 and "another spell" in text)
+            value += self.weights["cast loved"] * loved
+            value += self.weights["cast xp"] * ("XP" in text)
+            free = card.cost == 0 and "another spell" in text
+            value += self.weights["cast free"] * free
             yield value, move
 
     def _worth_the_pain(
@@ -491,7 +500,7 @@ class ShopPolicy:
             return max(
                 picks,
                 key=lambda m: self.appeal(m.card, state)
-                + WEIGHTS["level"] * self.catalog[m.card.template].level,
+                + self.weights["level"] * self.catalog[m.card.template].level,
             )
         if not all(self._is(m.card, "Treasure") for m in picks):
             return self.rng.choice(picks)

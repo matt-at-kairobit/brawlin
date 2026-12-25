@@ -1,7 +1,8 @@
 # brawlin
 
 Protocol tools, and later a practice-mode bot, for Storybook Brawl on the fan
-server. Python 3.12+, no dependencies.
+server. Python 3.12+, no dependencies
+(only learning from recordings needs numpy).
 
 ```powershell
 # Extract the card catalog from the installed game into data/ (once)
@@ -51,6 +52,12 @@ see [docs/fight.md](docs/fight.md).
 see [docs/shop-engine.md](docs/shop-engine.md).
 `brawlin.game.Game` puts both together: eight bots play until one is left, see
 [docs/game.md](docs/game.md).
+
+`python -m brawlin league shop royals random` lets bots play each other that way, many
+games at once, and ranks them: see [docs/league.md](docs/league.md).
+`python -m brawlin learn <folder>` trains a player on recorded games, see
+[docs/learning.md](docs/learning.md), and `python -m brawlin train` lets it improve in
+league games, see [docs/training.md](docs/training.md).
 
 ## Playing a Practice game
 

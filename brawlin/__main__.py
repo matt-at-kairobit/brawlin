@@ -1,7 +1,7 @@
 """python -m brawlin <command>
 
 catalog <sharedassets1.assets> | log <capture, recording or bot log>
-login | play | stats
+login | play | stats | league | learn | train
 """
 
 import argparse
@@ -10,7 +10,7 @@ import logging
 import sys
 from pathlib import Path
 
-from . import catalog, harness, login, session, stats
+from . import catalog, harness, league, login, session, stats
 from .bot import BOTS, NotPractice, Stuck
 from .client import GameClient
 from .gamelog import GameLog
@@ -41,6 +41,27 @@ def main() -> int:
     results = commands.add_parser("stats", help="compare versions by their game logs")
     results.add_argument("--cards", default="data/cards.json")
     results.add_argument("--logs", default="logs")
+    contest = commands.add_parser("league", help="let bots play each other, offline")
+    contest.add_argument(
+        "entrants", nargs="*", metavar="bot",
+        help=f"{', '.join(league.PLAYERS)}, or with other weights: shop:roll=1.5",
+    )  # fmt: skip
+    contest.add_argument("--games", type=int, default=100, help="how many to add")
+    contest.add_argument("--workers", type=int, default=league.WORKERS)
+    contest.add_argument("--cards", default="data/cards.json")
+    contest.add_argument("--results", default="data/league.jsonl")
+    study = commands.add_parser("learn", help="learn to choose as in recorded games")
+    study.add_argument("recordings", help="folder with record_*.txt files")
+    study.add_argument("--cards", default="data/cards.json")
+    study.add_argument("--out", default=str(Path(__file__).with_name("imitation.npz")))
+    practice = commands.add_parser("train", help="let the learned player improve")
+    practice.add_argument("--minutes", type=float, default=30, help="how long to go on")
+    practice.add_argument("--workers", type=int, default=league.WORKERS)
+    practice.add_argument("--cards", default="data/cards.json")
+    practice.add_argument("--progress", default="data/training.npz")
+    practice.add_argument(
+        "--out", default=str(Path(__file__).with_name("trained.npz"))
+    )
     sign_in = commands.add_parser("login", help="sign the bot's account in, once")
     for command in (play, sign_in):
         command.add_argument("--account", default=ACCOUNT, help="login token file")
@@ -58,6 +79,12 @@ def main() -> int:
         return _login(args)
     if args.command == "stats":
         return _stats(args)
+    if args.command == "league":
+        return _league(args)
+    if args.command == "learn":
+        return _learn(args)
+    if args.command == "train":
+        return _train(args)
 
     known = catalog.load(args.cards) if Path(args.cards).exists() else {}
     if not known:
@@ -137,6 +164,76 @@ def _stats(args: argparse.Namespace) -> int:
         return 1
     for line in stats.report(stats.load(args.logs, catalog.load(args.cards))):
         print(line)
+    return 0
+
+
+def _league(args: argparse.Namespace) -> int:
+    """Play if bots are named, and show the ranking either way."""
+    if not Path(args.cards).exists():
+        print("No card catalog; run the catalog command first.", file=sys.stderr)
+        return 1
+    failed = False
+    if args.entrants:
+        try:
+            if args.games < 1 or args.workers < 1:
+                raise ValueError("--games and --workers must be at least 1")
+            entrants = [league.Entrant.parse(text) for text in args.entrants]
+            games = league.play(
+                entrants, args.games, args.cards, args.results, args.workers
+            )
+            for count, _ in enumerate(games, 1):
+                if count % 20 == 0:
+                    print(f"{count} of {args.games} games", file=sys.stderr)
+        except (ValueError, RuntimeError) as error:
+            print(f"Stopped: {error}", file=sys.stderr)
+            failed = True
+        except KeyboardInterrupt:
+            print("Stopped. The games so far are saved.", file=sys.stderr)
+    for line in league.report(
+        league.load(args.results), league.engine_version(args.cards)
+    ):
+        print(line)
+    return int(failed)
+
+
+def _learn(args: argparse.Namespace) -> int:
+    try:
+        from . import imitate
+    except ImportError as error:
+        print(f"Learning needs numpy: {error}", file=sys.stderr)
+        return 1
+    if not Path(args.cards).exists():
+        print("No card catalog; run the catalog command first.", file=sys.stderr)
+        return 1
+    recordings = sorted(Path(args.recordings).glob("record_*.txt"))
+    try:
+        model = imitate.learn(recordings, args.cards)
+    except ValueError as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    model.save(args.out)
+    print(f"Saved in {args.out}")
+    return 0
+
+
+def _train(args: argparse.Namespace) -> int:
+    try:
+        from . import train
+    except ImportError as error:
+        print(f"Training needs numpy: {error}", file=sys.stderr)
+        return 1
+    if not Path(args.cards).exists():
+        print("No card catalog; run the catalog command first.", file=sys.stderr)
+        return 1
+    try:
+        for now in train.train(args.cards, args.progress, args.minutes, args.workers):
+            print(", ".join(f"{k} {v}" for k, v in now.items()), flush=True)
+    except KeyboardInterrupt:
+        print("Stopped. The last round is saved.", file=sys.stderr)
+    if not Path(args.progress).exists():
+        return 1
+    train.Trainer.load(args.progress).player().save(args.out)
+    print(f"Saved in {args.out}")
     return 0
 
 

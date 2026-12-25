@@ -41,6 +41,8 @@ ALL = [
     params(31, "Orb", 3, 0, 0, "Your characters have +1/+1.", "Treasure"),
     params(32, "Mimic", 6, 0, 0, "Double.", "Treasure"),
     params(33, "Monkey's Paw", 4, 0, 0, "Fewer than seven.", "Treasure"),
+    params(28, "Triply", 5, 9, 9, golden=True),
+    params(34, "Mirror Mirror", 7, 0, 0, "Copy those in front.", "Treasure"),
     params(40, "Earthquake", 3, 0, 0, "2 to the front row.", "Spell"),
 ]
 CATALOG = {p.uuid: p for p in ALL}
@@ -296,6 +298,14 @@ class AbilitiesTest(unittest.TestCase):
     def test_names_what_it_does_not_know(self):
         self.assertEqual(unknown(side(fighter("Riddle", 0))), {"Riddle"})
         self.assertEqual(unknown(side(fighter("Romeo", 0), fighter("Mim", 4))), set())
+
+
+class MirrorTest(unittest.TestCase):
+    def test_copies_a_card_without_a_plain_version(self):
+        ours = side(fighter("Triply", 0, 1, 1, golden=True), treasures=["Mirror Mirror"])
+        fight = Watched(ours, side(fighter("Bird", 0, 9, 9)))
+        fight.run()  # the copy is a 1/1 too, so both die
+        self.assertEqual([f.name for f in ours.dead], ["Triply", "Triply"])
 
 
 @unittest.skipUnless(RECORDINGS and CARDS.exists(), "no recordings available")
