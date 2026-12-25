@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from . import catalog, login, session
-from .bot import NotPractice, RandomBot, Stuck
+from .bot import NotPractice, RandomBot, ShopBot, Stuck
 from .client import GameClient
 from .gamelog import GameLog
 from .journal import Journal
@@ -28,6 +28,7 @@ def main() -> int:
     play = commands.add_parser("play", help="play one Practice game on the server")
     play.add_argument("--cards", default="data/cards.json")
     play.add_argument("--logs", default="logs")
+    play.add_argument("--random", action="store_true", help="play random moves")
     sign_in = commands.add_parser("login", help="sign the bot's account in, once")
     for command in (play, sign_in):
         command.add_argument("--account", default=ACCOUNT, help="login token file")
@@ -85,6 +86,7 @@ def _play(args: argparse.Namespace) -> int:
         print("No card catalog; run the catalog command first.", file=sys.stderr)
         return 1
     cards = catalog.load(args.cards)
+    bot = RandomBot if args.random else ShopBot
     try:
         account = login.log_in(args.account)
         host, port = login.request_practice(account)
@@ -92,7 +94,7 @@ def _play(args: argparse.Namespace) -> int:
             print(f"Logging to {journal.path}")
             ticket = account.session_ticket
             with GameClient(host, port, ticket, journal=journal) as game:
-                placement = RandomBot(game, cards, pace=PACE).play()
+                placement = bot(game, cards, pace=PACE).play()
     except (login.LoginError, NotPractice, Stuck, OSError) as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 1

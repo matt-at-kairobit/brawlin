@@ -1,4 +1,4 @@
-"""A bot that plays random legal moves until the game is over."""
+"""Bots that play a game to the end: one at random, one with a shop policy."""
 
 import contextlib
 import logging
@@ -9,6 +9,7 @@ from . import protocol
 from .catalog import CardParams
 from .client import GameClient, Refused
 from .moves import Move, legal_moves
+from .policy import ShopPolicy
 from .state import GameState, Phase
 
 log = logging.getLogger(__name__)
@@ -30,6 +31,8 @@ class NotPractice(RuntimeError):
 
 
 class RandomBot:
+    moves_per_turn = MOVES_PER_TURN
+
     def __init__(
         self,
         game: GameClient,
@@ -117,16 +120,17 @@ class RandomBot:
         moves = legal_moves(self.state, self.catalog)
         if not moves:
             raise Stuck("no legal move")
+        ending = [move for move in moves if move.kind == "end turn"]
+        if ending and self._moves_this_turn >= self.moves_per_turn:
+            moves = ending
+        elif ending and self.unanswered:
+            ignored = {move.commands for move in self.unanswered}
+            moves = [move for move in moves if move.commands not in ignored]
+        return self._pick(moves)
+
+    def _pick(self, moves: list[Move]) -> Move:
         # Pick the kind first: there are far more ways to reposition than to buy.
-        kinds = sorted({move.kind for move in moves})
-        if "end turn" in kinds:
-            if self._moves_this_turn >= MOVES_PER_TURN:
-                kinds = ["end turn"]
-            elif self.unanswered and len(kinds) > 1:
-                ignored = {move.commands for move in self.unanswered}
-                moves = [move for move in moves if move.commands not in ignored]
-                kinds = sorted({move.kind for move in moves})
-        kind = self.rng.choice(kinds)
+        kind = self.rng.choice(sorted({move.kind for move in moves}))
         return self.rng.choice([move for move in moves if move.kind == kind])
 
     def _check_practice(self) -> None:
@@ -202,3 +206,16 @@ class RandomBot:
         if move.target:
             text += f" {'replacing' if move.kind == 'pick' else 'on'} {name(move.target)}"
         return text
+
+
+class ShopBot(RandomBot):
+    """Spends its gold by ShopPolicy. Heroes and positions are still not chosen well."""
+
+    moves_per_turn = 40  # late turns have many rolls and sales
+
+    def __init__(self, *args, **options):
+        super().__init__(*args, **options)
+        self.policy = ShopPolicy(self.catalog, self.rng)
+
+    def _pick(self, moves: list[Move]) -> Move:
+        return self.policy.choose(self.state, moves)

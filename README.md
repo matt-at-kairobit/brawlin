@@ -36,9 +36,13 @@ hand, treasures, gold, health and any pending choice.
 use the simulated game in `tests/fake_game.py`; it has also played one live Practice
 game.
 
-`brawlin.evaluate.Evaluator` scores a board, what a card would add to it, and how good a
-purchase is for later rounds. The bot does not use it yet.
-[docs/evaluation.md](docs/evaluation.md) explains the scores and how well they work.
+`brawlin.evaluate.Evaluator` scores a board and what a card would add to it.
+[docs/evaluation.md](docs/evaluation.md) explains the score and how well it predicts
+fights.
+
+`brawlin.policy.ShopPolicy` uses that and our own player's habits to decide when to buy,
+cast, roll, sell and lock, and `brawlin.bot.ShopBot` plays by it: see
+[docs/shop.md](docs/shop.md).
 
 ## Playing a Practice game
 
@@ -49,9 +53,10 @@ python -m brawlin play
 
 `login` signs in and saves a login token in `data/bot-account.txt`, as the game's
 "remember me" does. The password is not saved. Keep the token file private: it works
-like a password. `play` plays one Practice game on the community server with random
-moves, at least three seconds apart. The operator allows Practice mode only: see
-[docs/login.md](docs/login.md#permission-and-limits) for the terms.
+like a password. `play` plays one Practice game on the community server, with moves at
+least three seconds apart; `--random` plays random moves instead. The operator allows
+Practice mode only: see [docs/login.md](docs/login.md#permission-and-limits) for the
+terms.
 
 If the connection drops, the bot rejoins the same game, at most three times. It leaves
 and stops with an error when the server turns it away, stops answering, puts it in
