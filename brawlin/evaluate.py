@@ -4,14 +4,11 @@
     rate.board(state.board.values())     # strength of what we have
     rate.gain(card, state)               # what a character or treasure would add
     rate.spell_gain(card, state)         # what a spell would add, if it can tell
-    rate.long_term(card, state)          # how good a buy it is beyond the next fight
 
 Strength is measured in points of attack plus health. The catalog has no numbers
 for abilities, only text, so a card whose stats are low for its level is assumed to
 have an ability that makes up for it. The weights come from fights in our own game
 recordings: see docs/evaluation.md for how well that works and what it misses.
-
-Long-term value is a separate number on its own scale: do not add it to strength.
 """
 
 import re
@@ -37,20 +34,8 @@ RANGED = 0.9  # extra points for each point of attack
 TREASURE_LEVEL = 0.023  # of the board's strength, for each treasure level
 BRAWL_ONLY = 0.3  # worth of a bonus that lasts one fight. A guess, not measured.
 
-# Long-term value of a purchase. The weights describe which cards our player bought.
-LEVEL = 1.3  # for each level
-COST = -1.1  # for each gold
-PAIR = 2.5
-TRIPLE = 4.8
-TRIBE = 0.27  # for each character of its largest tribe on our board
-QUEST = 3.8  # in round 0, shrinking to nothing in QUEST_ENDS
-QUEST_ENDS = 16
-GOLD = 0.8  # gives gold or makes something cheaper
-LOST = -0.6  # gone for good when it dies
-
 _TRIBES = [name for name in SUBTYPES.values() if name not in ("Neutral", "None")]
 _ECONOMY = re.compile(r"\b(gold|shop|hand|buy|costs?|treasure|sell)\b", re.I)
-_GOLD = re.compile(r"\+\d+ Gold|\bfor \d+ Gold|\bcosts? ", re.I)
 # Bonuses that already show in the card's own stats.
 _SHOWN = re.compile(r"for each (?:Treasure|spell)|^I have (?:double )?the Attack")
 _COUNTS = {"a": 1, "an": 1, "two": 2, "three": 3}
@@ -65,6 +50,10 @@ _GIVE_ONE = re.compile(rf"\bGive an? (?:(\w+) )??(?:character )?{_BONUS} (perman
 _GIVE_ALL = re.compile(rf"\bGive your characters {_BONUS} (permanently|this brawl)")
 
 
+_TRANSFORM = re.compile(
+    r"\bTransform .*?(?:into a|it into a)(?: new)? random (?:(Good|Evil) )?character "
+    rf"(?:that is |of )(one level higher|the same level)(?:.*?Give it {_BONUS})?"
+)
 _SUPPORT = re.compile(rf"(?:\b(\w+) )?\bSupport: {_BONUS}")
 
 
@@ -111,14 +100,15 @@ def _tribe(word: str | None) -> str | None:
 
 
 @cache
-def _text(raw: str) -> str:
+def plain_text(raw: str) -> str:
+    """A card's text without the markup."""
     return re.sub(r"<[^>]*>", "", raw)
 
 
 @cache
 def aura(raw: str) -> Aura | None:
     """The constant bonus a card's text gives, if it is a plain one."""
-    found = _AURA.search(_text(raw))
+    found = _AURA.search(plain_text(raw))
     if not found:
         return None
     tribe = _tribe(found[2])
@@ -130,7 +120,7 @@ def aura(raw: str) -> Aura | None:
 @cache
 def support(raw: str) -> Aura | None:
     """The bonus a card in the back row gives to those in front of it."""
-    found = _SUPPORT.search(_text(raw))
+    found = _SUPPORT.search(plain_text(raw))
     if not found:
         return None
     return Aura(True, _tribe(found[1]), *_bonus(*found.group(2, 3, 4)))
@@ -139,14 +129,14 @@ def support(raw: str) -> Aura | None:
 @cache
 def tribes_needed(raw: str) -> frozenset[str]:
     """Tribes a card's text mentions."""
-    words = {_tribe(word) for word in re.findall(r"[A-Z]\w+", _text(raw))}
+    words = {_tribe(word) for word in re.findall(r"[A-Z]\w+", plain_text(raw))}
     return frozenset(words & set(_TRIBES))
 
 
 @cache
 def summons(raw: str) -> float:
     """Points for the stats of the characters a card's text says it summons."""
-    found = _SUMMONED.findall(_text(raw))
+    found = _SUMMONED.findall(plain_text(raw))
     return sum(_COUNTS[n] * _points(int(a), int(h)) for n, a, h in found)
 
 
@@ -193,15 +183,27 @@ class Evaluator:
             return after - before + TREASURE_LEVEL * params.level * before
         if params.type != "Character":
             raise ValueError(f"gain does not cover a {params.type}")
-        new = self.unit(card)
-        rest = [units]
         if len(units) >= BOARD_SIZE:
-            rest = [_without(units, i) for i in range(len(units))]
-        return max(self._strength(self._with(r, new)) for r in rest) - before
+            return self.swap(card, state)[0]
+        return self._strength(self._with(units, self.unit(card))) - before
 
-    def spell_gain(self, card: Card, state: GameState) -> float | None:
-        """Strength a spell adds at its best target; None if we cannot tell."""
-        text = _text(self.catalog[card.template].text)
+    def swap(self, card: Card, state: GameState) -> tuple[float, int | None]:
+        """The most strength a character adds by replacing one, and that one's slot."""
+        units = self._units(state.board.values())
+        new, before = self.unit(card), self._strength(units)
+        return max(
+            (self._strength(self._with(_without(units, i), new)) - before, unit.slot)
+            for i, unit in enumerate(units)
+        )
+
+    def spell_gain(
+        self, card: Card, state: GameState, target: Card | None = None
+    ) -> float | None:
+        """Strength a spell adds; None if we cannot tell.
+
+        Without a target, a spell that needs one gets its best on the board.
+        """
+        text = plain_text(self.catalog[card.template].text)
         units = self._units(state.board.values())
         before = self._strength(units)
         if found := _GIVE_ALL.search(text):
@@ -213,38 +215,50 @@ class Evaluator:
             options = [
                 [*units[:i], _raise(unit, *bonus), *units[i + 1 :]]
                 for i, unit in enumerate(units)
-                if tribe is None or tribe in unit.tribes
+                if (tribe is None or tribe in unit.tribes)
+                and (target is None or _is_at(unit, target))
             ]
         else:
             return None
         gain = max(map(self._strength, options), default=before) - before
         return gain if lasts == "permanently" else BRAWL_ONLY * gain
 
-    def long_term(self, card: Card, state: GameState) -> float:
-        """How good a buy a character is for later rounds, at its price.
+    def transform_gain(
+        self, card: Card, state: GameState, target: Card
+    ) -> float | None:
+        """Strength the target gains on average from a spell that transforms it.
 
-        Only for comparing characters with each other in the same shop. It follows
-        what our player bought, which is not proof that those were the best buys.
+        The new character keeps what the old one had gained, and stays golden.
+        None if there is nothing for it to become.
         """
-        params = self.catalog[card.template]
-        if params.type != "Character":
-            raise ValueError(f"long_term does not cover a {params.type}")
-        text = _text(params.text)
-        others = [unit.tribes for unit in self._units(state.board.values())]
-        value = LEVEL * params.level + COST * card.cost
-        value += PAIR * card.makes_pair + TRIPLE * card.makes_triple
-        # Good and Evil are on nearly every card, so sharing them says little.
-        tribes = self.unit(card).tribes - {"Good", "Evil"}
-        value += TRIBE * max((sum(t in o for o in others) for t in tribes), default=0)
-        if "Quest:" in text:
-            needed = tribes_needed(params.text)
-            if not needed or any(needed & tribes for tribes in others):
-                value += QUEST * max(0, 1 - state.round / QUEST_ENDS)
-        if _GOLD.search(text):
-            value += GOLD
-        if "can't be put back together" in text:
-            value += LOST
-        return value
+        text = plain_text(self.catalog[card.template].text)
+        if not (found := _TRANSFORM.search(text)):
+            raise ValueError(f"{self.catalog[card.template].name} does not transform")
+        extra = _bonus(*found.group(3, 4, 5)) if found[3] else (0, 0)
+        old = self.unit(target)
+        level = old.params.level + (found[2] == "one level higher")
+        grown = (
+            old.attack - old.params.attack + extra[0],
+            old.health - old.params.health + extra[1],
+        )
+        others = self._units(c for c in state.board.values() if c.id != target.id)
+        results = [
+            self.character(_raise(Unit(p, p.attack, p.health, tribes), *grown), others)
+            for p in self._pool(old.params.golden)
+            if p.level == level
+            and (tribes := frozenset(p.subtypes)) >= {found[1]} - {None}
+        ]
+        if not results:
+            return None
+        return sum(results) / len(results) - self.character(old, others)
+
+    def _pool(self, golden: bool) -> Iterable[CardParams]:
+        """The characters the shop can offer, or their golden versions."""
+        known = self.catalog.values()
+        names = {p.name for p in known if p.type == "Character" and p.in_pool}
+        for p in known:
+            if p.type == "Character" and p.name in names and p.golden == golden:
+                yield p
 
     def _units(self, cards: Iterable[Card]) -> list[Unit]:
         return [self.unit(card) for card in cards if card.template in self.catalog]
@@ -257,7 +271,7 @@ class Evaluator:
 
     def _ability(self, unit: Unit, others: Iterable[Unit]) -> float:
         params = unit.params
-        text = _text(params.text)
+        text = plain_text(params.text)
         if _SHOWN.search(text):
             return 0.0
         if summoned := summons(params.text):
@@ -282,6 +296,10 @@ class Evaluator:
             for i, unit in raised[-2:]:
                 units = [*units[:i], unit, *units[i + 1 :]]
         return [*units, new]
+
+
+def _is_at(unit: Unit, card: Card) -> bool:
+    return card.zone == Zone.CHARACTER and card.slot == unit.slot
 
 
 def _raise(unit: Unit, attack: int, health: int) -> Unit:

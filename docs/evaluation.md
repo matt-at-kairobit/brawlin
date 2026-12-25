@@ -1,8 +1,8 @@
 # How cards are scored
 
 [`evaluate.py`](../brawlin/evaluate.py) estimates how strong a board is, and how much a
-card would add to it. The unit is points of attack plus health. A second, separate
-number says how good a purchase is beyond the next fight.
+card would add to it. The unit is points of attack plus health. It
+is about the next fight only: [shop.md](shop.md) covers what makes a good purchase.
 
 ## Strength
 
@@ -56,57 +56,10 @@ and "hand" more carefully (Aon, Time Flies) made no useful difference.
 Predicted stats after buying a card match the server's for 98% of the cards already on
 the board and 84% of the new ones. Most misses depend on position.
 
-## Long-term value
-
-`long_term` compares characters in one shop. Its scale is its own, so do not add it to
-strength. The weights describe 1,794 purchases our player made in 95 recorded games,
-where they could afford at least two different characters:
-
-| Part | Value |
-|---|---|
-| Completes a triple | 4.8 |
-| Makes a pair | 2.5 |
-| Each level | 1.3 |
-| Each gold it costs | -1.1 |
-| Each character of its largest tribe on our board, not counting Good and Evil | 0.27 |
-| Quest, unless it needs a tribe we lack | 3.8 at the start, falling to 0 in round 16 |
-| Gives gold or makes something cheaper | 0.8 |
-| Cannot be put back together (Humpty Dumpty) | -0.6 |
-
-How often each number's favourite was the card our player bought:
-
-| Purchases | Chance | Strength | Long-term value |
-|---|---|---|---|
-| All 1,794 | 23% | 31% | 68% |
-| The 881 with no pair or triple on offer | 24% | 33% | 51% |
-
-On games left out when choosing the weights, long-term value gets 66% overall.
-
-It learned one player's habits. That is not proof these were the best purchases.
-Growing over time ("+1/+1 permanently") did not improve the predictions, so it is not
-included. The weight for Humpty Dumpty is uncertain (-0.6, give or take 0.3).
-
-### Tier lists
-
-TierMaker had ranked lists for level 2 (average of 4 people, June 2022) and one person's
-list each for levels 3 and 4, read on 2026-12-24. Neither number follows them. Rank
-correlations, where 1 is full agreement and 0 is none:
-
-| Level | Cards | Strength | Long-term value |
-|---|---|---|---|
-| 2 | 20 | -0.07 | 0.16 |
-| 3 | 17 | -0.01 | -0.29 |
-| 4 | 19 | 0.16 | -0.23 |
-
-With so few cards and voters these are all close to noise, so the lists were not used to
-set any weight. They rate cards on their own, while most of long-term value depends on
-the board and the shop.
-
 ## What it does not do
 
-- **Strength says little about what our player would buy**, and nothing says yet how to
-  weigh it against long-term value. That belongs to BRAW-17. For treasures, its favourite
-  was the one they picked 37% of the time, against 33% by chance.
+- **It says little about what our player would buy**: its favourite was the card they
+  bought 31% of the time, against 23% by chance. For treasures it was 37% against 33%.
 - **Walls are underrated.** A character with no attack gets nothing for its stats, so
   Soltak Ancient (0/20, protects those behind it) scores 0.
 - Positions, first attack, heroes, and bonuses that depend on position are not scored.

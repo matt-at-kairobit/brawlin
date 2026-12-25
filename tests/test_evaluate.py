@@ -6,7 +6,7 @@ from brawlin.catalog import CardParams
 from brawlin.evaluate import Aura, Evaluator, aura, summons, support, tribes_needed
 from brawlin.protocol import Zone
 from brawlin.session import load
-from brawlin.state import GameState, Phase
+from brawlin.state import GameState
 from tests.test_capture import CATALOG as CARDS
 from tests.test_capture import RECORDINGS
 from tests.test_state import card, shop_phase
@@ -30,10 +30,6 @@ ALL = [
     params(7, "Lordy", 6, 2, 2, "At the start of each brawl, give your Dwarves +2/+2."),
     params(8, "Plain", 6, 2, 2),
     params(9, "Archer", 2, 3, 3, "Ranged", keywords=["Ranged"]),
-    params(10, "Seeker", 2, 3, 3, "Quest: Cast 4 spells."),
-    params(11, "Buyer", 2, 3, 3, "Quest: Buy 7 Dwarves."),
-    params(12, "Miner", 2, 3, 3, "Slay: +1 Gold"),
-    params(13, "Egg", 2, 3, 3, "When I die, I can't be put back together again."),
     params(14, "Bear", 6, 2, 2, "Last Breath: Summon a 4/4 Bear."),
     params(15, "Storm", 6, 2, 2, "+2/+2 for each spell you have cast this game."),
     params(20, "Orb", 3, 0, 0, "Your characters have +1/+1.", "Treasure"),
@@ -189,49 +185,40 @@ class EvaluatorTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.gain(31)
 
+    def test_transforming(self):
+        known = {p.uuid: p for p in (
+            params(1, "Prince", 2, 5, 5, tribes=["Good"]),
+            params(2, "Imp", 2, 1, 1, tribes=["Evil"]),
+            params(3, "Cat", 2, 3, 3, tribes=["Evil"]),
+            params(4, "Saint", 2, 9, 9, tribes=["Good"]),
+            params(5, "Ogre", 3, 4, 4, tribes=["Evil"]),
+            params(6, "Imp", 2, 2, 2, tribes=["Evil"], golden=True),
+            params(7, "Prince", 2, 9, 9, tribes=["Good"], golden=True),
+            params(8, "Shard", 2, 0, 0, "Transform a Good character into a new random "
+                   "Evil character of the same level. Give it +1/+1 permanently.",
+                   "Spell"),
+            params(9, "Kiss", 3, 0, 0, "Choose a character. Transform it into a "
+                   "random character that is one level higher.", "Spell"),
+        )}  # fmt: skip
+        rate = Evaluator(known)
+
+        def gain(spell, target, **changes):
+            old = card("ab" * 16, Zone.CHARACTER, template=target, **changes)
+            state = GameState()
+            state.cards[old.id] = old
+            return rate.transform_gain(card("cd" * 16, template=spell), state, old)
+
+        # An Imp or a Cat, each +1/+1: 2/2 or 4/4, so 6 on average.
+        self.assertAlmostEqual(gain(8, 1, attack=5, health=5), 6 - 10)
+        # It keeps the +2/+2 this one had gained.
+        self.assertAlmostEqual(gain(8, 1, attack=7, health=7), 10 - 14)
+        self.assertAlmostEqual(gain(8, 7, attack=9, health=9), 6 - 18)  # golden Imp
+        self.assertAlmostEqual(gain(9, 2, attack=1, health=1), 8 - 2)
+        self.assertIsNone(gain(9, 5, attack=4, health=4))
+
     def test_tribes_changed_by_the_server(self):
         pig = replace(shown(1), subtypes=[5])
         self.assertEqual(self.rate.unit(pig).tribes, {"Dwarf"})
-
-
-class LongTermTest(unittest.TestCase):
-    def value(self, uuid, *board, number=2, **changes):
-        state = table(*board)
-        state.round = number
-        return Evaluator(CATALOG).long_term(shown(uuid, zone=Zone.SHOP, **changes), state)
-
-    def test_pairs_triples_and_price(self):
-        plain, pair = self.value(1), self.value(1, makes_pair=True)
-        self.assertGreater(pair, plain)
-        self.assertGreater(self.value(1, makes_triple=True), pair)
-        self.assertGreater(self.value(1, cost=1), self.value(1, cost=2))
-        self.assertGreater(self.value(8, cost=2), self.value(1, cost=2))  # level 6
-
-    def test_tribe(self):
-        self.assertGreater(self.value(2, 2, 2), self.value(2, 2))
-        self.assertAlmostEqual(self.value(2, 1, 1), self.value(2))
-        good = params(1, "Pig", 2, 3, 3, tribes=["Good"])
-        rate = Evaluator(CATALOG | {1: good})
-        new = shown(1, zone=Zone.SHOP)
-        self.assertAlmostEqual(rate.long_term(new, table(1)), rate.long_term(new, table()))
-
-    def test_abilities(self):
-        plain = self.value(1)
-        self.assertGreater(self.value(12), plain)
-        self.assertLess(self.value(13), plain)
-        self.assertAlmostEqual(self.value(5), self.value(8))  # nothing long-term
-
-    def test_quests_are_worth_less_later(self):
-        plain = self.value(1)
-        self.assertGreater(self.value(10), self.value(10, number=8))
-        self.assertGreater(self.value(10, number=8), plain)
-        self.assertAlmostEqual(self.value(10, number=20), plain)
-        self.assertAlmostEqual(self.value(11), plain)  # needs Dwarves
-        self.assertGreater(self.value(11, 2), plain)
-
-    def test_only_characters(self):
-        with self.assertRaises(ValueError):
-            self.value(31)
 
 
 def fights(messages):
@@ -275,39 +262,6 @@ class RecordedFightsTest(unittest.TestCase):
             self.skipTest("too few fights to judge")
         self.assertGreater(ours / total, 0.77)
         self.assertGreater(ours / total, simple / total + 0.08)
-
-
-def purchases(messages):
-    """Each time our player bought one of several characters they could afford."""
-    state = GameState()
-    for message in messages:
-        if message.name == "MoveCard" and state.phase is Phase.SHOP:
-            bought = state.cards.get(message["card"])
-            if bought and bought.zone == Zone.SHOP:
-                offers = [c for c in state.shop.values() if c.cost <= state.gold]
-                yield state, bought, offers
-        state.apply(message)
-
-
-@unittest.skipUnless(RECORDINGS and CARDS.exists(), "no recordings available")
-class RecordedPurchasesTest(unittest.TestCase):
-    def test_agrees_with_our_player(self):
-        cards = catalog.load(CARDS)
-        rate = Evaluator(cards)
-        total = agreed = chance = 0
-        for path in RECORDINGS:
-            for state, bought, offers in purchases(e.message for e in load(path).events):
-                offers = [c for c in offers if cards[c.template].type == "Character"]
-                if bought not in offers or len({c.template for c in offers}) < 2:
-                    continue
-                best = max(offers, key=lambda c: rate.long_term(c, state))
-                total += 1
-                agreed += best.id == bought.id
-                chance += 1 / len(offers)
-        if total < 500:
-            self.skipTest("too few purchases to judge")
-        self.assertGreater(agreed / total, 0.6)
-        self.assertLess(chance / total, 0.3)
 
 
 if __name__ == "__main__":
