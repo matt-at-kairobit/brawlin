@@ -70,15 +70,15 @@ class VersionTest(unittest.TestCase):
             folder = Path(name)
             for file in harness.DECIDING:
                 (folder / file).write_bytes(b"one\ntwo\n")
-            first = harness.version(folder)
+            first = harness.version(folder=folder)
             (folder / "login.py").write_text("something else")
             (folder / "policy.py").write_bytes(b"one\r\ntwo\r\n")
-            self.assertEqual(harness.version(folder), first)
-            seen = {first}
+            self.assertEqual(harness.version(folder=folder), first)
+            seen = {first, harness.version(["login.py"], folder)}
             for file in harness.DECIDING:
                 (folder / file).write_text("changed")
-                seen.add(harness.version(folder))
-            self.assertEqual(len(seen), 1 + len(harness.DECIDING))
+                seen.add(harness.version(folder=folder))
+            self.assertEqual(len(seen), 2 + len(harness.DECIDING))
 
 
 if __name__ == "__main__":

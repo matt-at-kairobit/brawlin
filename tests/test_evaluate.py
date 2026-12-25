@@ -3,7 +3,15 @@ from dataclasses import replace
 
 from brawlin import catalog
 from brawlin.catalog import CardParams
-from brawlin.evaluate import Aura, Evaluator, aura, summons, support, tribes_needed
+from brawlin.evaluate import (
+    TREASURE_LEVEL,
+    Aura,
+    Evaluator,
+    aura,
+    summons,
+    support,
+    tribes_needed,
+)
 from brawlin.protocol import Zone
 from brawlin.session import load
 from brawlin.state import GameState
@@ -169,6 +177,32 @@ class EvaluatorTest(unittest.TestCase):
         }
         new = shown(1, zone=Zone.SHOP, attack=4, health=4)
         self.assertLessEqual(self.rate.gain(new, state), 0)
+
+    def test_trading_treasures(self):
+        catalog = {
+            1: params(1, "Pig", 2, 5, 5, tribes=["Animal"]),
+            20: params(20, "Orb", 3, 0, 0, "Your characters have +1/+1.", "Treasure"),
+            21: params(21, "Mine", 3, 0, 0, "Your Dwarves have +2/+2.", "Treasure"),
+            22: params(22, "Odd", 3, 0, 0, "Something strange.", "Treasure"),
+            23: params(23, "Odder", 5, 0, 0, "Something strange.", "Treasure"),
+        }
+        rate, state = Evaluator(catalog), GameState()
+        for slot in range(4):
+            mine = card(f"{slot:032x}", Zone.CHARACTER, slot, template=1,
+                        attack=5, health=5)  # fmt: skip
+            state.cards[mine.id] = mine
+
+        def trade(new, old):
+            cards = [card(f"{t:032x}", template=t) for t in (new, old)]
+            return rate.trade(*cards, state)
+
+        self.assertAlmostEqual(trade(20, 20), 0)
+        self.assertAlmostEqual(trade(22, 20), -8)  # four characters lose +1/+1
+        self.assertAlmostEqual(trade(20, 22), 8)
+        self.assertAlmostEqual(trade(23, 22), 2 * TREASURE_LEVEL * 40)
+        self.assertAlmostEqual(trade(21, 22), -3 * TREASURE_LEVEL * 40)  # no Dwarves
+        mine = card("ff" * 16, template=21)
+        self.assertAlmostEqual(rate.gain(mine, state), 0)
 
     def test_treasures(self):
         self.assertGreater(self.gain(21, 2, 2), self.gain(20, 2, 2))

@@ -9,7 +9,7 @@ from brawlin import catalog
 from brawlin.bot import ShopBot
 from brawlin.client import GameClient
 from brawlin.moves import legal_moves
-from brawlin.policy import ShopPolicy
+from brawlin.policy import GROWS, GROWS_FOR, HABITS, WEIGHTS, ShopPolicy
 from brawlin.protocol import Zone
 from brawlin.session import load
 from brawlin.state import GameState, Phase
@@ -54,6 +54,15 @@ CATALOG = {
         params(13, "Imp", 2, 3, 3, tribes=["Evil"]),
         params(14, "Ogre", 3, 5, 5, tribes=["Evil"]),
         params(15, "Humpty Dumpty", 2, 7, 7),  # one we avoid
+        params(16, "Darkwood Creeper", 5, 0, 3),  # level 5: not a transform result
+        params(17, "Archer", 2, 5, 1, keywords=["Ranged"]),
+        params(18, "Happy Little Tree", 2, 1, 1),
+        params(19, "Bush", 2, 1, 1),
+        params(41, "Shrink", 2, 0, 0, "Reduce the cost of all characters in the shop "
+               "by 1.", "Spell"),
+        params(42, "Dice", 2, 0, 0, "Get a random character from the shop and give it "
+               "+1/+1 permanently.", "Spell"),
+        params(39, "Forbidden Fruit", 2, 0, 0, "+1 Gold. Take 2 damage.", "Spell"),
         params(40, "Hero", 1, 0, 0, "", "Hero"),
     )
 }
@@ -181,6 +190,51 @@ class PolicyTest(unittest.TestCase):
         full = [*board(*[2] * 7), shop(1), spell]
         self.assertEqual(self.decide(*full, number=3), ("cast", 34))
 
+    def test_pays_more_for_what_grows(self):
+        seen = self.values(shop(18, cost=2), shop(19, 1, cost=2), number=2)
+        # The same card otherwise, but for how often our player buys the Tree.
+        habit = HABITS["characters"]["Happy Little Tree"]
+        grows = WEIGHTS["strength"] * GROWS["Happy Little Tree"] * GROWS_FOR / 5
+        tree, bush = seen["buy", 18, SHOP], seen["buy", 19, SHOP]
+        self.assertAlmostEqual(tree - bush, habit + grows)
+
+    def test_spends_spare_gold_on_spells_with_a_board_to_fill(self):
+        cards = [*board(1, 1, 1), shop(2, cost=2), shop(34, 5, cost=1)]
+        self.assertIn(("cast", 34, SHOP), self.values(*cards, money=3))
+        self.assertNotIn(("cast", 34, SHOP), self.values(*cards, money=2))
+
+    def test_a_spell_that_brings_a_character_is_like_buying_one(self):
+        dice = ("cast", 42, SHOP)
+        cards = [shop(2, cost=2), shop(42, 5, cost=2)]
+        self.assertIn(dice, self.values(*board(1, 1, 1), *cards, money=2))
+        weak, better = board(*[1] * 7), shop(14, attack=16, health=16)
+        self.assertIn(dice, self.values(*weak, better, cards[1], number=9))
+        full = [*board(*[3] * 7), *hand(5, 6, 11, 12)]
+        self.assertNotIn(dice, self.values(*full, *cards))
+
+    def discounts(self, *cards, characters=3, money=2):
+        pigs = [shop(t, slot, cost=2) for slot, t in enumerate((1, 2, 5)[:characters])]
+        state = table(*cards, *pigs, shop(41, 5, cost=2), money=money, number=1)
+        state.gold_per_turn = money
+        options = ShopPolicy(CATALOG).values(state, legal_moves(state, CATALOG))
+        return any(m.card.template == 41 for _, m in options if m.kind == "cast")
+
+    def test_makes_characters_cheaper_when_that_gets_more_of_them(self):
+        # None now and three next round, instead of one and one.
+        self.assertTrue(self.discounts())
+        self.assertFalse(self.discounts(characters=1))
+        self.assertFalse(self.discounts(money=12))  # we can buy them all anyway
+        crowded = [*board(*[3] * 7), *hand(3, 3)]
+        self.assertFalse(self.discounts(*crowded))  # no room for the third
+
+    def test_keeps_a_cheaper_shop_for_next_round(self):
+        def end(size, cost):
+            return self.decide(*board(*[3] * size), shop(1, cost=cost), money=0)[0]
+
+        self.assertEqual(end(3, 1), "lock")
+        self.assertEqual(end(3, 2), "end turn")
+        self.assertEqual(end(7, 1), "end turn")
+
     def test_where_new_cards_go(self):
         move = self.choose(table(*board(1), shop(2), number=2))
         self.assertEqual((move.zone, move.slot), (BOARD, 1))
@@ -215,6 +269,63 @@ class PolicyTest(unittest.TestCase):
         new = shop(3, makes_pair=True, movable=False)
         sales = [zone for kind, _, zone in self.values(*cards, new) if kind == "sell"]
         self.assertEqual(sales, [HAND])
+
+    def fruit(self, *cards, health=40, money=2):
+        """What it does with Forbidden Fruit in the shop, and with the gold."""
+        spell = shop(39, 5, cost=0)
+        state = table(*board(*[3] * 7), *cards, spell, money=money)
+        state.players[state.me] = replace(state.player, health=health)
+        policy = ShopPolicy(CATALOG)
+        found = policy.values(state, legal_moves(state, CATALOG))
+        cast = any(m.kind == "cast" for _, m in found)
+        best = policy.choose(state, legal_moves(state, CATALOG))
+        return cast, best.card and best.card.template
+
+    def test_pays_health_for_gold_only_to_buy_what_it_wants(self):
+        wanted = shop(3, 0, cost=3, attack=40, health=40)
+        self.assertEqual(self.fruit(wanted), (True, 39))
+        self.assertFalse(self.fruit()[0])  # it would only roll
+        self.assertFalse(self.fruit(shop(1, 0, cost=3))[0])  # nor for a bad card
+        self.assertFalse(self.fruit(wanted, money=1)[0])  # still not enough
+        self.assertEqual(self.fruit(wanted, money=3), (False, 3))  # not needed
+        self.assertFalse(self.fruit(wanted, health=17)[0])
+        self.assertTrue(self.fruit(wanted, health=18)[0])
+
+    def arranged(self, *templates):
+        """The board after tidying it, as templates by slot."""
+        policy, state = ShopPolicy(CATALOG), table(*board(*templates), money=0)
+        for _ in range(9):
+            move = policy.choose(state, legal_moves(state, CATALOG))
+            if move.kind != "reposition":
+                return [c.template for c in state.board.values()]
+            if other := state.board.get(move.slot):
+                state.cards[other.id] = replace(other, slot=move.card.slot)
+            state.cards[move.card.id] = replace(move.card, slot=move.slot)
+        self.fail("it never stops")
+
+    def test_hides_what_only_works_alive(self):
+        # Creeper (16) goes to the back row, but Support (4) goes first.
+        self.assertEqual(self.arranged(16, 1, 1, 1, 1, 3, 1), [3, 1, 1, 1, 1, 16, 1])
+        self.assertEqual(self.arranged(16, 1, 1, 1, 4, 17, 4), [17, 1, 1, 1, 4, 16, 4])
+        self.assertEqual(self.arranged(4, 1, 1, 1, 16, 4, 4), [16, 1, 1, 1, 4, 4, 4])
+        self.assertEqual(self.arranged(16, 1, 1, 1, 4, 4, 4), [16, 1, 1, 1, 4, 4, 4])
+
+    def test_uses_an_empty_place_in_the_back_row(self):
+        policy, state = ShopPolicy(CATALOG), table(*board(1, 16, 1), money=0)
+        move = policy.choose(state, legal_moves(state, CATALOG))
+        self.assertEqual((move.kind, move.card.template), ("reposition", 16))
+        self.assertIn(move.slot, (4, 5, 6))
+        # And a new one goes there at once.
+        state = table(*board(1), shop(16, 0, cost=1))
+        found = policy.values(state, legal_moves(state, CATALOG))
+        self.assertTrue(any(m.kind == "buy" and m.slot == 5 for _, m in found))
+
+    def test_with_no_room_a_triple_goes_into_the_hand(self):
+        new = shop(1, 0, cost=2, makes_triple=True)
+        state = table(*board(1, 1, *[3] * 5), *hand(3, 3, 3, 3), new)
+        found = ShopPolicy(CATALOG).values(state, legal_moves(state, CATALOG))
+        places = [(m.zone, m.slot) for _, m in found if m.kind == "buy"]
+        self.assertEqual(places, [(HAND, 0)])
 
     def test_waits_for_a_triple_it_cannot_afford(self):
         wanted = shop(1, makes_triple=True, cost=6)
@@ -347,6 +458,43 @@ class PolicyTest(unittest.TestCase):
             state.round = number
             kinds.append(policy.choose(state, legal_moves(state, CATALOG)).kind)
         self.assertEqual(kinds, ["play", "end turn", "play"])
+
+    def test_fills_a_slot_with_a_card_it_played_before(self):
+        # In a live game, a triple took cards off the board, and the bot fought
+        # with two empty slots because it had already played those in its hand.
+        policy = ShopPolicy(CATALOG)
+        state = table(*board(3, 3, 1, 3, 3, 3, 3), *hand(3), money=0)
+
+        def choose():
+            return policy.choose(state, legal_moves(state, CATALOG))
+
+        self.assertEqual(choose().kind, "play")
+        self.assertEqual(choose().kind, "end turn")
+        weak = state.board[6]
+        del state.cards[weak.id]
+        state.cards["f" * 32] = replace(weak, id="f" * 32, attack=1, health=1)
+        self.assertEqual(choose().kind, "end turn")  # never twice on a full board
+        del state.cards[state.board[4].id]
+        move = choose()
+        self.assertEqual((move.kind, move.zone, move.slot), ("play", BOARD, 4))
+
+    def low(self, health=15, money=5, cost=5, gain=6, number=5):
+        """What it may do with a card that is a little better than what we have."""
+        state = table(*board(*[3] * 7), money=money, number=number)
+        offer = card("5e" * 16, SHOP, 0, template=3, cost=cost, attack=gain, health=gain)
+        state.cards[offer.id] = offer
+        state.players[state.me] = replace(state.player, health=health)
+        found = ShopPolicy(CATALOG).values(state, legal_moves(state, CATALOG))
+        return {move.kind for _, move in found}
+
+    def test_low_on_health_it_buys_rather_than_roll_the_gold_away(self):
+        gain = CATALOG[3].attack + 3
+        self.assertEqual(self.low(gain=gain), {"buy"})
+        self.assertIn("roll", self.low(gain=gain, money=6))  # can still afford it then
+        self.assertIn("roll", self.low(gain=gain, health=40))
+        # Round 15: our board is weaker than usual, but we can still lose a few.
+        self.assertIn("roll", self.low(gain=gain, health=40, number=15))
+        self.assertIn("roll", self.low(gain=gain - 2))  # hardly better than ours
 
     def pick(self, *new, old=()):
         cards = [card(f"{t:02x}" * 16, template=t) for t in new]

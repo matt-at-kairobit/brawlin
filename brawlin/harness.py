@@ -6,7 +6,7 @@ between them, a limit on each run, and no insisting when something is wrong.
 
 import hashlib
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from time import sleep
 
@@ -23,10 +23,13 @@ MOST_FAILURES = 2  # in a row
 DECIDING = ("bot.py", "evaluate.py", "habits.json", "moves.py", "policy.py", "state.py")
 
 
-def version(folder: Path = Path(__file__).parent) -> str:
-    """A short fingerprint of the code and weights that choose the moves."""
+def version(files: Iterable[str] = (), folder: Path = Path(__file__).parent) -> str:
+    """A short fingerprint of the code and weights that choose the moves.
+
+    files are the ones that matter to one strategy only.
+    """
     digest = hashlib.sha256()
-    for name in DECIDING:
+    for name in (*DECIDING, *files):
         text = (folder / name).read_text("utf-8")  # the same for any line endings
         digest.update(f"{name}\0{text}\0".encode())
     return digest.hexdigest()[:8]

@@ -28,7 +28,7 @@ stats an ability worth the difference.
 A card's gain is the board's score with it minus the score without it. That counts
 constant bonuses ("Your other Dwarves have +1/+1"), supports, and what is lost by
 replacing a card on a full board. Treasures also get 2.3% of the board's score for each
-level. Spells are only scored when they give attack or health; for others the answer is
+level, unless they only help a tribe that is not on the board. Spells are only scored when they give attack or health; for others the answer is
 "unknown", not zero.
 
 ## How well it works

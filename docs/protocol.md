@@ -158,7 +158,7 @@ been tested against the fake server.
 
 ## Choices and legal moves
 
-Checked against two captures with both sides and all the recordings; the code is
+Checked against four captures with both sides and all the recordings; the code is
 [`moves.py`](../brawlin/moves.py).
 
 - **Taking a card** is `SelectChoice` then `ConfirmChoice`. With three treasures
@@ -166,7 +166,7 @@ Checked against two captures with both sides and all the recordings; the code is
 - **Skipping** is a single `ConfirmChoice` with no card and the skip byte set.
 - **Buying** works while there is a free slot on the board or in hand; a card in the
   way is pushed aside. With no room, only a card that completes a triple can be
-  bought, into the hand.
+  bought. Dropped on the hand or the board, it passes through the hand and merges.
 - **Moving a card from the board onto an occupied hand slot** is refused: the server
   answers with a MoveCard back to where it was. This was seen once.
 - **At the end of a game** the client sends `Concede` to leave the results screen.

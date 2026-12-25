@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from . import catalog, harness, login, session, stats
-from .bot import NotPractice, RandomBot, ShopBot, Stuck
+from .bot import BOTS, NotPractice, Stuck
 from .client import GameClient
 from .gamelog import GameLog
 from .journal import Journal
@@ -32,7 +32,7 @@ def main() -> int:
     play = commands.add_parser("play", help="play Practice games on the server")
     play.add_argument("--cards", default="data/cards.json")
     play.add_argument("--logs", default="logs")
-    play.add_argument("--random", action="store_true", help="play random moves")
+    play.add_argument("--strategy", choices=BOTS, default="shop")
     play.add_argument(
         "--games", type=int, default=1, choices=range(1, harness.MOST_GAMES + 1),
         metavar="N", help=f"how many, one after another (at most {harness.MOST_GAMES})",
@@ -99,11 +99,11 @@ def _play(args: argparse.Namespace) -> int:
         print("No card catalog; run the catalog command first.", file=sys.stderr)
         return 1
     cards = catalog.load(args.cards)
-    bot = RandomBot if args.random else ShopBot
+    bot = BOTS[args.strategy]
     # Taken now: the code may be edited while a long run is playing.
     about = {
         "strategy": bot.strategy,
-        "strategy_version": harness.version(),
+        "strategy_version": harness.version(bot.files),
         "label": args.label,
     }
 

@@ -42,7 +42,15 @@ fights.
 
 `brawlin.policy.ShopPolicy` uses that and our own player's habits to decide when to buy,
 cast, roll, sell and lock, and `brawlin.bot.ShopBot` plays by it: see
-[docs/shop.md](docs/shop.md).
+[docs/shop.md](docs/shop.md). `brawlin.royals.RoyalsPolicy` goes for one build:
+see [docs/royals.md](docs/royals.md).
+
+`brawlin.fight.Fight` plays fights in memory, to practise without a server:
+see [docs/fight.md](docs/fight.md).
+`brawlin.shop.Shop` does the same for the rounds of shopping in between:
+see [docs/shop-engine.md](docs/shop-engine.md).
+`brawlin.game.Game` puts both together: eight bots play until one is left, see
+[docs/game.md](docs/game.md).
 
 ## Playing a Practice game
 
@@ -54,9 +62,9 @@ python -m brawlin play
 `login` signs in and saves a login token in `data/bot-account.txt`, as the game's
 "remember me" does. The password is not saved. Keep the token file private: it works
 like a password. `play` plays one Practice game on the community server, with moves at
-least three seconds apart; `--random` plays random moves instead. The operator allows
-Practice mode only: see [docs/login.md](docs/login.md#permission-and-limits) for the
-terms.
+least three seconds apart; `--strategy` picks `shop` (the default), `royals` or
+`random`. The operator allows Practice mode only: see
+[docs/login.md](docs/login.md#permission-and-limits) for the terms.
 
 If the connection drops, the bot rejoins the same game, at most three times. It leaves
 and stops with an error when the server turns it away, stops answering, puts it in

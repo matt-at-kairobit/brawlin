@@ -88,13 +88,15 @@ class FakeServer:
             self._outgoing.append(((0, sequence), frame + part))
 
     def _run(self):
-        while not self._stop.is_set():
+        while True:
+            stopping = self._stop.is_set()
             try:
                 data, address = self._socket.recvfrom(65536)
                 if self._random.random() >= self.loss:
                     self._datagram(data, address)
             except TimeoutError:
-                pass
+                if stopping:
+                    return  # only once we have read all that arrived
             except ConnectionResetError:
                 pass  # the client has gone
             except Exception as error:

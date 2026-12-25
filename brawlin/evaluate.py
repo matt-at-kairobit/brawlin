@@ -179,13 +179,39 @@ class Evaluator:
         units = self._units(state.board.values())
         before = self._strength(units)
         if params.type == "Treasure":
-            after = self._strength(_apply(units, aura(params.text)))
-            return after - before + TREASURE_LEVEL * params.level * before
+            after = self._strength(self._treasured(units, params))
+            return after - before + self._level_points(params, units, before)
         if params.type != "Character":
             raise ValueError(f"gain does not cover a {params.type}")
         if len(units) >= BOARD_SIZE:
             return self.swap(card, state)[0]
         return self._strength(self._with(units, self.unit(card))) - before
+
+    def trade(self, card: Card, old: Card, state: GameState) -> float:
+        """Strength from taking a treasure in place of one we have."""
+        new, gone = self.catalog[card.template], self.catalog[old.template]
+        units = self._units(state.board.values())
+        before = self._strength(units)
+        # Our stats already include what the old one gives.
+        after = self._treasured(self._treasured(units, gone, -1), new)
+        gain = self._strength(after) - before
+        gain += self._level_points(new, units, before)
+        return gain - self._level_points(gone, units, before)
+
+    def _treasured(
+        self, units: list[Unit], treasure: CardParams, sign: int = 1
+    ) -> list[Unit]:
+        """The board with a treasure's constant bonus, or without it."""
+        return _apply(units, aura(treasure.text), sign)
+
+    def _level_points(
+        self, treasure: CardParams, units: list[Unit], strength: float
+    ) -> float:
+        """What a treasure does besides a constant bonus, judged by its level."""
+        bonus = aura(treasure.text)
+        if bonus and not any(map(bonus.helps, units)):
+            return 0.0  # Dwarves have +2/+2, and we have none
+        return TREASURE_LEVEL * treasure.level * strength
 
     def swap(self, card: Card, state: GameState) -> tuple[float, int | None]:
         """The most strength a character adds by replacing one, and that one's slot."""

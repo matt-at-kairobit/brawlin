@@ -10,6 +10,7 @@ from .catalog import CardParams
 from .client import GameClient, Refused
 from .moves import Move, legal_moves
 from .policy import ShopPolicy
+from .royals import RoyalsPolicy
 from .state import GameState, Phase
 
 log = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ class NotPractice(RuntimeError):
 
 class RandomBot:
     strategy = "random"
+    files: tuple[str, ...] = ()  # besides those every bot depends on
     moves_per_turn = MOVES_PER_TURN
 
     def __init__(
@@ -213,11 +215,23 @@ class ShopBot(RandomBot):
     """Spends its gold by ShopPolicy. Heroes and positions are still not chosen well."""
 
     strategy = "shop"
+    policy_type = ShopPolicy
     moves_per_turn = 40  # late turns have many rolls and sales
 
     def __init__(self, *args, **options):
         super().__init__(*args, **options)
-        self.policy = ShopPolicy(self.catalog, self.rng)
+        self.policy = self.policy_type(self.catalog, self.rng)
 
     def _pick(self, moves: list[Move]) -> Move:
         return self.policy.choose(self.state, moves)
+
+
+class RoyalsBot(ShopBot):
+    """Goes for upgraded Royals with King Arthur, once it has a reason to."""
+
+    strategy = "royals"
+    policy_type = RoyalsPolicy
+    files = ("royals.py",)
+
+
+BOTS = {bot.strategy: bot for bot in (ShopBot, RoyalsBot, RandomBot)}

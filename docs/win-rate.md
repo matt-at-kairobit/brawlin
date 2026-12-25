@@ -23,7 +23,7 @@ Ctrl+C leaves the current game and stops. The computer must stay awake.
 
 ## Versions
 
-Every log starts with the strategy (`shop` or `random`) and a fingerprint of the files
+Every log starts with the strategy (`shop`, `royals` or `random`) and a fingerprint of the files
 that decide moves, including the weights. Changing one of them starts a new version in
 the statistics, even if only a comment changed. `--label` adds a name for people. The
 four games from before this are shown as `unknown`.
@@ -40,7 +40,7 @@ four games from before this are shown as `unknown`.
 - Games that were not finished. They have no placement, so look at them before trusting
   the rest: a bot that gets stuck when losing would seem to play well.
 
-Each version is then compared with the one before it. "More than chance" means that
+Each version is then compared with the one before it, of the same strategy. "More than chance" means that
 dealing the same placements out at random gives such a difference less than 5% of the
 time. Comparing many versions, or looking after every game and stopping when it looks
 good, will still produce false alarms.
