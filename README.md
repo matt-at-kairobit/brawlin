@@ -62,6 +62,9 @@ If the connection drops, the bot rejoins the same game, at most three times. It 
 and stops with an error when the server turns it away, stops answering, puts it in
 another game, or the game passes an hour. Ctrl+C leaves the game too.
 
+`play --games 20` plays that many, one after another, and `python -m brawlin stats`
+compares versions of the bot: see [docs/win-rate.md](docs/win-rate.md).
+
 ## Game logs
 
 `brawlin.journal.Journal` writes a bot's game to `logs/` as JSON lines, one file per

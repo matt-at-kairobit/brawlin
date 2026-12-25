@@ -150,7 +150,7 @@ that it grew slowly (219, 233, 268, 272), and it spent most of rounds 12 and 14 
 ## Limits
 
 - **Three live games, one for each version, prove little**, and matching a good player is
-  not the same as playing well. BRAW-19 will measure that.
+  not the same as playing well. [win-rate.md](win-rate.md) is how to measure that.
 - With low health and no upgrade in the shop, it may still pay for experience.
 - Strength does not see everything a card does, so an upgrade can be a wrong one.
 - Our player is copied from whole games, won and lost, in all kinds of lobbies.

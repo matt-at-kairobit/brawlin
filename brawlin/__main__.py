@@ -1,4 +1,8 @@
-"""python -m brawlin catalog <sharedassets1.assets> | log <capture, recording or bot log> | login | play"""
+"""python -m brawlin <command>
+
+catalog <sharedassets1.assets> | log <capture, recording or bot log>
+login | play | stats
+"""
 
 import argparse
 import getpass
@@ -6,7 +10,7 @@ import logging
 import sys
 from pathlib import Path
 
-from . import catalog, login, session
+from . import catalog, harness, login, session, stats
 from .bot import NotPractice, RandomBot, ShopBot, Stuck
 from .client import GameClient
 from .gamelog import GameLog
@@ -25,10 +29,18 @@ def main() -> int:
     log = commands.add_parser("log", help="print a game as a readable log")
     log.add_argument("file", help="a .pcapng capture, record_*.txt, or bot .jsonl")
     log.add_argument("--cards", default="data/cards.json")
-    play = commands.add_parser("play", help="play one Practice game on the server")
+    play = commands.add_parser("play", help="play Practice games on the server")
     play.add_argument("--cards", default="data/cards.json")
     play.add_argument("--logs", default="logs")
     play.add_argument("--random", action="store_true", help="play random moves")
+    play.add_argument(
+        "--games", type=int, default=1, choices=range(1, harness.MOST_GAMES + 1),
+        metavar="N", help=f"how many, one after another (at most {harness.MOST_GAMES})",
+    )  # fmt: skip
+    play.add_argument("--label", default="", help="a name for this version in stats")
+    results = commands.add_parser("stats", help="compare versions by their game logs")
+    results.add_argument("--cards", default="data/cards.json")
+    results.add_argument("--logs", default="logs")
     sign_in = commands.add_parser("login", help="sign the bot's account in, once")
     for command in (play, sign_in):
         command.add_argument("--account", default=ACCOUNT, help="login token file")
@@ -44,6 +56,8 @@ def main() -> int:
         return _play(args)
     if args.command == "login":
         return _login(args)
+    if args.command == "stats":
+        return _stats(args)
 
     known = catalog.load(args.cards) if Path(args.cards).exists() else {}
     if not known:
@@ -80,28 +94,49 @@ def _login(args: argparse.Namespace) -> int:
 
 
 def _play(args: argparse.Namespace) -> int:
-    """One game: running it again is up to the user."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     if not Path(args.cards).exists():
         print("No card catalog; run the catalog command first.", file=sys.stderr)
         return 1
     cards = catalog.load(args.cards)
     bot = RandomBot if args.random else ShopBot
-    try:
+    # Taken now: the code may be edited while a long run is playing.
+    about = {
+        "strategy": bot.strategy,
+        "strategy_version": harness.version(),
+        "label": args.label,
+    }
+
+    def one_game() -> int:
         account = login.log_in(args.account)
         host, port = login.request_practice(account)
-        with Journal.create(args.logs, cards) as journal:
+        with Journal.create(args.logs, cards, **about) as journal:
             print(f"Logging to {journal.path}")
             ticket = account.session_ticket
             with GameClient(host, port, ticket, journal=journal) as game:
                 placement = bot(game, cards, pace=PACE).play()
+        print(f"Finished in place {placement}")
+        return placement
+
+    try:
+        finished = harness.run(one_game, args.games)
     except (login.LoginError, NotPractice, Stuck, OSError) as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         print("Stopped: left the game.", file=sys.stderr)
         return 1
-    print(f"Finished in place {placement}")
+    if args.games > 1:
+        print(f"{finished} of {args.games} games finished")
+    return 0
+
+
+def _stats(args: argparse.Namespace) -> int:
+    if not Path(args.cards).exists():
+        print("No card catalog; run the catalog command first.", file=sys.stderr)
+        return 1
+    for line in stats.report(stats.load(args.logs, catalog.load(args.cards))):
+        print(line)
     return 0
 
 

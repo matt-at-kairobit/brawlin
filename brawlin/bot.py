@@ -31,6 +31,7 @@ class NotPractice(RuntimeError):
 
 
 class RandomBot:
+    strategy = "random"
     moves_per_turn = MOVES_PER_TURN
 
     def __init__(
@@ -211,6 +212,7 @@ class RandomBot:
 class ShopBot(RandomBot):
     """Spends its gold by ShopPolicy. Heroes and positions are still not chosen well."""
 
+    strategy = "shop"
     moves_per_turn = 40  # late turns have many rolls and sales
 
     def __init__(self, *args, **options):
