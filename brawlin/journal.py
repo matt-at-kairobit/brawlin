@@ -6,7 +6,7 @@
 
 Every line has a "type" and "t", the seconds since the start:
 
-    start     when the game began, and the log format version
+    start     when the game began, the log format version, and which strategy plays
     received  a server message: raw hex, name and decoded fields
     sent      one of our commands, likewise
     error     something that could not be decoded, with its raw hex
@@ -42,8 +42,12 @@ class Journal:
         self,
         path: str | Path | None = None,
         catalog: dict[int, CardParams] | None = None,
+        **about: Any,
     ):
-        """Without a path, nothing is written. An existing file is an error."""
+        """Without a path, nothing is written. An existing file is an error.
+
+        Anything in about is added to the first line.
+        """
         self.path = Path(path) if path else None
         self._catalog = catalog or {}
         self._masks: dict[str, str] = {}
@@ -55,15 +59,18 @@ class Journal:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             self._file = open(self.path, "x", encoding="utf-8", newline="\n", buffering=1)
             now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            self.write("start", version=VERSION, at=now)
+            self.write("start", version=VERSION, at=now, **about)
 
     @classmethod
     def create(
-        cls, folder: str | Path, catalog: dict[int, CardParams] | None = None
+        cls,
+        folder: str | Path,
+        catalog: dict[int, CardParams] | None = None,
+        **about: Any,
     ) -> "Journal":
         """A new file in folder, named after the current time."""
         name = f"{datetime.now():%Y-%m-%d_%H-%M-%S}_{secrets.token_hex(2)}.jsonl"
-        return cls(Path(folder) / name, catalog)
+        return cls(Path(folder) / name, catalog, **about)
 
     def __enter__(self) -> "Journal":
         return self

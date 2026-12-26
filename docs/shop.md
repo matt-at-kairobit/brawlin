@@ -37,6 +37,7 @@ The weights are in [`habits.json`](../brawlin/habits.json).
 | Each gold it costs | -1.2 |
 | Strength gained, compared with a typical card on the board | 1.35 |
 | Each character of its largest tribe on our board, not counting Good and Evil | 0.2 |
+| Grows every round (Happy Little Tree, Wizard's Familiar, Spell Weaver) | as 2 more strength gained |
 | Quest, unless it needs a tribe we lack | 2.8 at the start, falling to 0 in round 16 |
 | The card itself, from how often our player bought it | -1.3 to 3.4 |
 | Its place on the tier list, until we are level 4 | 0.2 for A, 0.4 for S, down to -0.4 for D |
@@ -52,8 +53,19 @@ The weights are in [`habits.json`](../brawlin/habits.json).
 | ...one of our characters likes spells | 0.5 more |
 
 **With two or more empty slots, characters come first**: if one is affordable, it does not
-roll or pay for a spell. This rule is ours, not fitted. It costs about half a point of
-agreement with our player.
+roll. It pays for a spell only if that leaves gold for as many characters as before, or if
+the spell itself brings characters:
+
+- **Roll the Dice** gives one from the shop, if there is room.
+- **Shrink Drink** makes them all cheaper. In round 1 that means none now, but three from
+  the locked shop next round. It is cast only if we get more characters by the end of the
+  next round, and a shop with cheaper characters is locked while the board has room.
+
+At first this rule ruled out every paid spell. That kept the bot from casting Roll the Dice,
+which our player took 37 of the 38 times they could in rounds 1 to 5. Changing it raised the
+agreement in rounds 1 to 6 from 57% to 59%. In 300 simulated games it won 2 points more
+fights in rounds 2 to 6 (give or take 1) and kept 0.8 more health (give or take 0.6).
+Shrink Drink made no difference there.
 
 **When behind, upgrades come first.** We are behind with 15 health or less, or with less
 strength than our player usually has at the end of that round. Then, if the shop has an
@@ -62,6 +74,10 @@ and no paying for experience. An upgrade adds at least half the strength of a ty
 on our board, and is not one our player avoids (value of at least 1). Spells that give a
 character enough strength count too. This rule is also ours. Our player, behind and with
 such an upgrade on offer, bought something only about 45% of the time.
+
+With 15 health or less and no upgrade in the shop, it still does not roll its last useful
+gold away: a smaller improvement (a tenth of a typical card) is bought if a roll would
+leave too little gold for it.
 
 Around that:
 
@@ -74,7 +90,15 @@ Around that:
   to round 4. With an unaffordable triple in the shop, it does not roll the last gold away.
 - **The board** is filled from the hand, and a stronger card in the hand replaces the
   weakest on the board. Real positioning is BRAW-18.
-- **Treasures** go by strength gained, **characters offered as a reward** by the values
+- **Forbidden Fruit** (+1 gold for 2 damage) is cast only if that gold buys the character
+  it wants most and could not afford otherwise, and never if it would leave 15 health or
+  less. The bot once cast it with 1 health left, and once only to roll.
+- **The back row** (slots 4 to 6 here, 5 to 7 on screen) is for Support, which does nothing
+  elsewhere, then Darkwood Creeper, which only works while it lives, then Ranged. Before
+  the turn ends, they trade places with whoever needs it less.
+- **Treasures** go by strength gained. With three already, what the old one gives counts
+  against the new one, and without a real improvement it skips for the gold. A bonus for a
+  tribe we do not have counts for nothing. **Characters offered as a reward** by the values
   above without cost and strength. **Heroes** are picked at random.
 
 - **Transforming** is only for a character that is worse than what it becomes on average.
@@ -150,7 +174,7 @@ that it grew slowly (219, 233, 268, 272), and it spent most of rounds 12 and 14 
 ## Limits
 
 - **Three live games, one for each version, prove little**, and matching a good player is
-  not the same as playing well. BRAW-19 will measure that.
+  not the same as playing well. [win-rate.md](win-rate.md) is how to measure that.
 - With low health and no upgrade in the shop, it may still pay for experience.
 - Strength does not see everything a card does, so an upgrade can be a wrong one.
 - Our player is copied from whole games, won and lost, in all kinds of lobbies.

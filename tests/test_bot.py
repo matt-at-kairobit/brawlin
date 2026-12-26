@@ -46,7 +46,9 @@ class LegalMovesTest(unittest.TestCase):
         plain = after(shop_phase(), *table, create("aa" * 16))
         self.assertEqual(moves(plain, "buy"), [])
         triple = after(shop_phase(), *table, create("aa" * 16, makes_triple=True))
-        self.assertEqual({m.zone for m in moves(triple, "buy")}, {Zone.HAND})
+        # Our player once dropped one on a full board, and the server took it.
+        zones = {m.zone for m in moves(triple, "buy")}
+        self.assertEqual(zones, {Zone.CHARACTER, Zone.HAND})
 
     def test_board_cards_only_go_to_free_hand_slots(self):
         mine, other = "aa" * 16, "bb" * 16

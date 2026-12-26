@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
-from brawlin import __main__, catalog, journal, login
+from brawlin import __main__, catalog, harness, journal, login
 from brawlin.bot import NotPractice, RandomBot
 from brawlin.client import GameClient
 from tests.fake_game import CATALOG, FakeGame, text
@@ -187,6 +187,47 @@ class LoginTest(unittest.TestCase):
             code = __main__.main()
         stdout.seek(0)
         return code, stdout.read() + output.getvalue()
+
+    def test_several_games_and_their_stats(self):
+        catalog.save(list(CATALOG.values()), self.folder)
+        cards = "--cards", str(self.folder / "cards.json")
+        logs = "--logs", str(self.folder / "logs")
+        games = [FakeGame(rounds=2, session=TICKET) for _ in range(2)]
+        account = login.Account(TICKET, ENTITY_TOKEN, "E1")
+        with (
+            FakeServer(TICKET, game=games[0]) as a,
+            FakeServer(TICKET, game=games[1]) as b,
+        ):
+            places = iter([("127.0.0.1", a.port), ("127.0.0.1", b.port)])
+            with (
+                mock.patch.object(login, "log_in", return_value=account) as log_in,
+                mock.patch.object(login, "request_practice", lambda _: next(places)),
+                mock.patch.object(__main__, "PACE", 0.0),
+                mock.patch.object(harness.run, "__defaults__", (0.0, lambda _: None)),
+            ):
+                flags = "--games", "2", "--label", "first try"
+                code, output = self.command("play", *cards, *logs, *flags)
+        self.assertEqual((code, log_in.call_count), (0, 2), output)
+        self.assertIn("2 of 2 games finished", output)
+        for path in (self.folder / "logs").glob("*.jsonl"):
+            start = next(journal.read(path))
+            self.assertEqual(start["strategy"], "shop")
+            self.assertEqual(start["strategy_version"], harness.version())
+        code, output = self.output_of_stats(*cards, *logs)
+        self.assertEqual(code, 0)
+        self.assertIn(f"shop {harness.version()} (first try)", output)
+        self.assertIn("2 finished, 0 not finished", output)
+        self.assertIn("4.0 on average", output)
+
+    def output_of_stats(self, *flags):
+        stdout = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with (
+            mock.patch("sys.argv", ["brawlin", "stats", *flags]),
+            contextlib.redirect_stdout(stdout),
+        ):
+            code = __main__.main()
+        stdout.seek(0)
+        return code, stdout.read()
 
     def test_the_login_and_play_commands(self):
         catalog.save(list(CATALOG.values()), self.folder)

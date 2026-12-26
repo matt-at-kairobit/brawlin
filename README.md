@@ -1,7 +1,8 @@
 # brawlin
 
 Protocol tools, and later a practice-mode bot, for Storybook Brawl on the fan
-server. Python 3.12+, no dependencies.
+server. Python 3.12+, no dependencies
+(only learning from recordings needs numpy).
 
 ```powershell
 # Extract the card catalog from the installed game into data/ (once)
@@ -42,7 +43,21 @@ fights.
 
 `brawlin.policy.ShopPolicy` uses that and our own player's habits to decide when to buy,
 cast, roll, sell and lock, and `brawlin.bot.ShopBot` plays by it: see
-[docs/shop.md](docs/shop.md).
+[docs/shop.md](docs/shop.md). `brawlin.royals.RoyalsPolicy` goes for one build:
+see [docs/royals.md](docs/royals.md).
+
+`brawlin.fight.Fight` plays fights in memory, to practise without a server:
+see [docs/fight.md](docs/fight.md).
+`brawlin.shop.Shop` does the same for the rounds of shopping in between:
+see [docs/shop-engine.md](docs/shop-engine.md).
+`brawlin.game.Game` puts both together: eight bots play until one is left, see
+[docs/game.md](docs/game.md).
+
+`python -m brawlin league shop royals random` lets bots play each other that way, many
+games at once, and ranks them: see [docs/league.md](docs/league.md).
+`python -m brawlin learn <folder>` trains a player on recorded games, see
+[docs/learning.md](docs/learning.md), and `python -m brawlin train` lets it improve in
+league games, see [docs/training.md](docs/training.md).
 
 ## Playing a Practice game
 
@@ -54,13 +69,17 @@ python -m brawlin play
 `login` signs in and saves a login token in `data/bot-account.txt`, as the game's
 "remember me" does. The password is not saved. Keep the token file private: it works
 like a password. `play` plays one Practice game on the community server, with moves at
-least three seconds apart; `--random` plays random moves instead. The operator allows
-Practice mode only: see [docs/login.md](docs/login.md#permission-and-limits) for the
-terms.
+least three seconds apart; `--strategy` picks `shop` (the default), `royals`,
+`trained` or `ahead` (both need numpy) or `random`. The operator allows Practice mode
+only: see
+[docs/login.md](docs/login.md#permission-and-limits) for the terms.
 
 If the connection drops, the bot rejoins the same game, at most three times. It leaves
 and stops with an error when the server turns it away, stops answering, puts it in
 another game, or the game passes an hour. Ctrl+C leaves the game too.
+
+`play --games 20` plays that many, one after another, and `python -m brawlin stats`
+compares versions of the bot: see [docs/win-rate.md](docs/win-rate.md).
 
 ## Game logs
 

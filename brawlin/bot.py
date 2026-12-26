@@ -1,8 +1,9 @@
-"""Bots that play a game to the end: one at random, one with a shop policy."""
+"""Bots that play a game to the end, each with its own way to choose a move."""
 
 import contextlib
 import logging
 import random
+from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter, sleep
 
 from . import protocol
@@ -10,6 +11,7 @@ from .catalog import CardParams
 from .client import GameClient, Refused
 from .moves import Move, legal_moves
 from .policy import ShopPolicy
+from .royals import RoyalsPolicy
 from .state import GameState, Phase
 
 log = logging.getLogger(__name__)
@@ -19,6 +21,7 @@ ANSWER_TIMEOUT = 3.0  # must be well over transport.PING_INTERVAL
 PHASE_TIMEOUT = 180.0  # longest wait for a fight to finish
 GAME_TIMEOUT = 3600.0  # no game takes this long
 REJOIN_DELAYS = (2.0, 10.0, 30.0)  # one try after each, for the whole game
+LISTEN = 0.1  # how often to look after the connection while thinking
 MOVES_PER_TURN = 25  # locking and repositioning are free, so turns need an end
 
 
@@ -31,7 +34,13 @@ class NotPractice(RuntimeError):
 
 
 class RandomBot:
+    strategy = "random"
+    files: tuple[str, ...] = ()  # besides those every bot depends on
     moves_per_turn = MOVES_PER_TURN
+
+    @classmethod
+    def prepare(cls) -> None:
+        """Load what it needs, so that anything missing shows before a game starts."""
 
     def __init__(
         self,
@@ -86,6 +95,8 @@ class RandomBot:
             self._record("turn start")
         self._check_practice()
         move = self.choose()
+        if move is None:
+            return
         self._moves_this_turn += 1
         if move.kind == "end turn":
             self._record("turn end")
@@ -116,7 +127,8 @@ class RandomBot:
                 self.state = GameState()  # the server sends everything again
                 return
 
-    def choose(self) -> Move:
+    def choose(self) -> Move | None:
+        """None if things changed too much meanwhile to make any move."""
         moves = legal_moves(self.state, self.catalog)
         if not moves:
             raise Stuck("no legal move")
@@ -211,11 +223,89 @@ class RandomBot:
 class ShopBot(RandomBot):
     """Spends its gold by ShopPolicy. Heroes and positions are still not chosen well."""
 
+    strategy = "shop"
+    policy_type = ShopPolicy
     moves_per_turn = 40  # late turns have many rolls and sales
 
     def __init__(self, *args, **options):
         super().__init__(*args, **options)
-        self.policy = ShopPolicy(self.catalog, self.rng)
+        self.policy = self._policy()
+
+    def _policy(self) -> ShopPolicy:
+        return self.policy_type(self.catalog, self.rng)
 
     def _pick(self, moves: list[Move]) -> Move:
         return self.policy.choose(self.state, moves)
+
+
+class RoyalsBot(ShopBot):
+    """Goes for upgraded Royals with King Arthur, once it has a reason to."""
+
+    strategy = "royals"
+    policy_type = RoyalsPolicy
+    files = ("royals.py",)
+
+
+class TrainedBot(ShopBot):
+    """Learned from recorded games and then from playing itself. Needs numpy."""
+
+    strategy = "trained"
+    files = ("learned.py", "trained.npz")
+
+    @classmethod
+    def prepare(cls) -> None:
+        from .learned import TRAINED, shipped
+
+        shipped(TRAINED)
+
+    def _policy(self) -> ShopPolicy:
+        from .learned import TRAINED, LearnedPolicy, shipped
+
+        return LearnedPolicy(self.catalog, self.rng, shipped(TRAINED))
+
+    def _pick(self, moves: list[Move]) -> Move:
+        if self.state.phase is not Phase.SHOP:
+            return self.rng.choice(moves)  # a hero: it was always dealt one so far
+        return super()._pick(moves)
+
+
+class AheadBot(TrainedBot):
+    """The trained player, but it tries its best ideas in the engine first."""
+
+    strategy = "ahead"
+    files = ("ahead.py", "judge.npz", "learned.py", "rivals.json.gz", "trained.npz")
+
+    @classmethod
+    def prepare(cls) -> None:
+        from .ahead import RIVALS, judge
+
+        super().prepare()
+        judge()
+        RIVALS.stat()
+
+    def _policy(self) -> ShopPolicy:
+        from .ahead import LookAhead
+
+        return LookAhead(self.catalog, self.rng)
+
+    def _pick(self, moves: list[Move]) -> Move | None:
+        """It thinks for seconds, and the connection needs care more often than that."""
+        messages = []
+        try:
+            with ThreadPoolExecutor(1) as pool:
+                thought = pool.submit(super()._pick, moves)
+                while not thought.done():
+                    messages += self.game.poll(LISTEN)
+        finally:
+            for message in messages:  # not before: it was thinking about this state
+                self.state.apply(message)
+                self._applied += 1
+        move = thought.result()
+        if messages and move not in legal_moves(self.state, self.catalog):
+            return None
+        return move
+
+
+BOTS = {
+    bot.strategy: bot for bot in (ShopBot, RoyalsBot, TrainedBot, AheadBot, RandomBot)
+}

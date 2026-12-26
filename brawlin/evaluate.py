@@ -48,8 +48,7 @@ _AURA = re.compile(
 )
 _GIVE_ONE = re.compile(rf"\bGive an? (?:(\w+) )??(?:character )?{_BONUS} (permanently|this brawl)")
 _GIVE_ALL = re.compile(rf"\bGive your characters {_BONUS} (permanently|this brawl)")
-
-
+_OWN_BONUS = re.compile(r"\+(\d+)/\+(\d+) ((?:if|for each)\b.*)")
 _TRANSFORM = re.compile(
     r"\bTransform .*?(?:into a|it into a)(?: new)? random (?:(Good|Evil) )?character "
     rf"(?:that is |of )(one level higher|the same level)(?:.*?Give it {_BONUS})?"
@@ -179,13 +178,39 @@ class Evaluator:
         units = self._units(state.board.values())
         before = self._strength(units)
         if params.type == "Treasure":
-            after = self._strength(_apply(units, aura(params.text)))
-            return after - before + TREASURE_LEVEL * params.level * before
+            after = self._strength(self._treasured(units, params))
+            return after - before + self._level_points(params, units, before)
         if params.type != "Character":
             raise ValueError(f"gain does not cover a {params.type}")
         if len(units) >= BOARD_SIZE:
             return self.swap(card, state)[0]
         return self._strength(self._with(units, self.unit(card))) - before
+
+    def trade(self, card: Card, old: Card, state: GameState) -> float:
+        """Strength from taking a treasure in place of one we have."""
+        new, gone = self.catalog[card.template], self.catalog[old.template]
+        units = self._units(state.board.values())
+        before = self._strength(units)
+        # Our stats already include what the old one gives.
+        after = self._treasured(self._treasured(units, gone, -1), new)
+        gain = self._strength(after) - before
+        gain += self._level_points(new, units, before)
+        return gain - self._level_points(gone, units, before)
+
+    def _treasured(
+        self, units: list[Unit], treasure: CardParams, sign: int = 1
+    ) -> list[Unit]:
+        """The board with a treasure's constant bonus, or without it."""
+        return _apply(units, aura(treasure.text), sign)
+
+    def _level_points(
+        self, treasure: CardParams, units: list[Unit], strength: float
+    ) -> float:
+        """What a treasure does besides a constant bonus, judged by its level."""
+        bonus = aura(treasure.text)
+        if bonus and not any(map(bonus.helps, units)):
+            return 0.0  # Dwarves have +2/+2, and we have none
+        return TREASURE_LEVEL * treasure.level * strength
 
     def swap(self, card: Card, state: GameState) -> tuple[float, int | None]:
         """The most strength a character adds by replacing one, and that one's slot."""
@@ -228,7 +253,8 @@ class Evaluator:
     ) -> float | None:
         """Strength the target gains on average from a spell that transforms it.
 
-        The new character keeps what the old one had gained, and stays golden.
+        The new character keeps what the old one had gained, except by its own text,
+        and stays golden.
         None if there is nothing for it to become.
         """
         text = plain_text(self.catalog[card.template].text)
@@ -237,9 +263,10 @@ class Evaluator:
         extra = _bonus(*found.group(3, 4, 5)) if found[3] else (0, 0)
         old = self.unit(target)
         level = old.params.level + (found[2] == "one level higher")
+        lost = self._own_bonus(old, state)
         grown = (
-            old.attack - old.params.attack + extra[0],
-            old.health - old.params.health + extra[1],
+            old.attack - old.params.attack - lost[0] + extra[0],
+            old.health - old.params.health - lost[1] + extra[1],
         )
         others = self._units(c for c in state.board.values() if c.id != target.id)
         results = [
@@ -251,6 +278,27 @@ class Evaluator:
         if not results:
             return None
         return sum(results) / len(results) - self.character(old, others)
+
+    @staticmethod
+    def _own_bonus(unit: Unit, state: GameState) -> tuple[int, int]:
+        """The part of its strength that comes from its own text, and goes with it."""
+        text = plain_text(unit.params.text)
+        everything = (
+            max(unit.attack - unit.params.attack, 0),
+            max(unit.health - unit.params.health, 0),
+        )
+        if text.startswith("I have ") and " your " in text:
+            return everything  # Shoulder Faeries: the strength of others
+        if not (found := _OWN_BONUS.match(text)):
+            return 0, 0
+        attack, health = int(found[1]), int(found[2])
+        if found[3].startswith("if you have 20 or less health"):
+            times = int(state.health <= 20)
+        elif found[3].startswith("for each Treasure"):
+            times = len(state.treasures)
+        else:
+            return everything  # we cannot count it, so all of it may be lost
+        return min(attack * times, everything[0]), min(health * times, everything[1])
 
     def _pool(self, golden: bool) -> Iterable[CardParams]:
         """The characters the shop can offer, or their golden versions."""

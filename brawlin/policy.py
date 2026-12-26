@@ -14,11 +14,14 @@ import random
 import re
 from collections import Counter
 from collections.abc import Callable
+from copy import copy
+from dataclasses import replace
 from pathlib import Path
 
 from .catalog import CardParams
 from .evaluate import BOARD_SIZE, Evaluator, plain_text, tribes_needed
-from .moves import HAND_SLOTS, Move
+from .moves import HAND_SLOTS, Move, legal_moves
+from .positions import FRAGILE, arrange
 from .protocol import Card, Zone
 from .state import GameState
 
@@ -38,7 +41,13 @@ TIERS_END = 4  # our level from which the tier lists no longer count
 UPGRADE = 0.5  # gain, compared with a typical card on our board, that is worth buying
 DECENT = 1.0  # the value such an upgrade needs, so not a card our player avoids
 LOW_HEALTH = 15  # one bad loss from the end
+LAST_CHANCE = 0.1  # the same when health is low and a roll would leave too little gold
 GAPS = 2  # with this many empty slots, characters come before anything else
+
+# Stats a character gains for good every round, as measured in our player's games, and
+# for how many rounds we count them when buying it: with one, as often as our player.
+GROWS = {"Happy Little Tree": 2, "Wizard's Familiar": 2, "Spell Weaver": 2}
+GROWS_FOR = 1
 
 # Which card we would miss: the lowest total is sold.
 KEEP_STRENGTH = 0.14
@@ -56,23 +65,39 @@ SALE = 1  # gold for selling most characters
 BETTER = 0.5  # strength a swap from the hand must gain
 BACK_ROW = (5, 4, 6)
 _RESALE = re.compile(r"\bI sell for (\d+) Gold")
+_HURTS_US = re.compile(r"\bTake (\d+) damage")
+_GOLD = re.compile(r"\+(\d+) Gold\b")
 CONSUMES = ("Devour", "Swallow")
+RECRUITS = "Get a random character from the shop"
+DISCOUNT = "Reduce the cost of all characters in the shop"
 
 
 class ShopPolicy:
-    def __init__(self, catalog: dict[int, CardParams], rng: random.Random | None = None):
+    evaluator = Evaluator
+
+    def __init__(
+        self,
+        catalog: dict[int, CardParams],
+        rng: random.Random | None = None,
+        weights: dict[str, float] | None = None,
+    ):
+        """`weights` are changes to the usual ones, for trying them out."""
         self.catalog = catalog
-        self.rate = Evaluator(catalog)
+        self.weights = WEIGHTS | (weights or {})
+        self.rate = self.evaluator(catalog)
         self.rng = rng or random.Random()
         self._round = 0
-        self._played: set[str] = set()  # moved from the hand this round
+        # Cards moved from the hand this round, with the board they were moved to.
+        self._played: dict[str, set[str]] = {}
+        self._places: dict[str, int] = {}  # where everyone should stand
+        self._arranged: set[tuple[str, int]] = set()  # places tried this round
 
     def choose(self, state: GameState, moves: list[Move]) -> Move:
         """The best of these legal moves."""
         if state.choice:
             return self._pick(state, moves)
         if state.round != self._round:
-            self._round, self._played = state.round, set()
+            self._new_round(state)
         if move := self._play_from_hand(state, moves):
             return move
         values = self.values(state, moves)
@@ -82,6 +107,10 @@ class ShopPolicy:
                 return best
         return self._finish(state, moves)
 
+    def _new_round(self, state: GameState) -> None:
+        self._round = state.round
+        self._played, self._places, self._arranged = {}, {}, set()
+
     def values(self, state: GameState, moves: list[Move]) -> list[tuple[float, Move]]:
         """The ways to spend gold, with their values.
 
@@ -90,20 +119,52 @@ class ShopPolicy:
         found, casts = [*self._buys(state, moves)], [*self._casts(state, moves)]
         buys = [(value, move) for value, move, _ in found]
         if buys and BOARD_SIZE - len(state.board) >= GAPS:
-            return buys + [(value, m) for value, m in casts if m.card.cost == 0]
+            return buys + [(v, m) for v, m in casts if self._costs_nobody(state, m)]
         if self._behind(state) and (upgrades := self._upgrades(state, found, casts)):
             return upgrades
         options = buys + casts
         for move in moves:
             if move.kind == "roll":
-                value = WEIGHTS["roll"] + WEIGHTS["roll round"] * _progress(state)
+                late = self.weights["roll round"] * _progress(state)
+                value = self.weights["roll"] + late
                 if any(
                     c.cost > state.gold and (c.makes_pair or c.makes_triple)
                     for c in self._characters(state.shop)
                 ):
-                    value += WEIGHTS["roll wanted"]
+                    value += self.weights["roll wanted"]
                 options.append((value, move))
         return options
+
+    def _costs_nobody(self, state: GameState, cast: Move) -> bool:
+        """Whether a spell leaves us as many new characters as without it."""
+        text, price = self._text(cast.card), cast.card.cost
+        if not price or text.startswith((RECRUITS, DISCOUNT)):
+            return True
+        costs = [card.cost for card in self._characters(state.shop)]
+        return _count(costs, state.gold - price) == _count(costs, state.gold)
+
+    def _discount_pays(self, state: GameState, spell: Card) -> bool:
+        """Whether cheaper characters get us more of them by the end of next round.
+
+        What we cannot afford now waits in the locked shop, still cheaper.
+        """
+        costs = sorted(card.cost for card in self._characters(state.shop))
+        room = self._room(state)
+        later = state.gold_per_turn + 1
+        now = _count(costs, state.gold)
+        without = now + _count(costs, later)  # a new shop, probably like this one
+        cheaper = [max(cost - 1, 0) for cost in costs]
+        first = _count(cheaper, state.gold - spell.cost)
+        left = cheaper[first:]
+        second = _count(left, later)
+        rest = later - sum(left[:second])
+        with_it = first + second + _count(costs, rest)
+        return min(with_it, room) > min(without, room)
+
+    @staticmethod
+    def _room(state: GameState) -> int:
+        """How many more characters we can hold."""
+        return BOARD_SIZE + len(HAND_SLOTS) - len(state.board) - len(state.hand)
 
     def _behind(self, state: GameState) -> bool:
         """Whether we cannot afford to wait for something better."""
@@ -120,10 +181,22 @@ class ShopPolicy:
 
         found = [(v, m) for v, m, gain in buys if gain >= enough and v >= DECENT]
         found += [(v, m) for v, m in casts if m.card.cost and helps(m)]
+        if not found and state.health <= LOW_HEALTH:
+            # Not worth buying first, but better than rolling the gold away.
+            least = LAST_CHANCE * self._usual(state)
+            found = [
+                (gain, m)
+                for _, m, gain in buys
+                if gain >= least and m.kind == "buy" and m.card.cost >= state.gold
+            ]
         if not found:
             return []
         found += [(v, m) for v, m, gain in buys if gain < enough and m.card.makes_triple]
-        return found + [(v, m) for v, m in casts if not m.card.cost]
+        return found + [
+            (v, m)
+            for v, m in casts
+            if not m.card.cost or self._text(m.card).startswith(RECRUITS)
+        ]
 
     # Buying and selling
 
@@ -134,7 +207,8 @@ class ShopPolicy:
         for card in self._characters(state.shop):
             value = self._price(card, state) + self.appeal(card, state)
             gain = self.rate.gain(card, state)
-            value += WEIGHTS["strength"] * gain / usual
+            grows = GROWS_FOR * GROWS.get(self.catalog[card.template].name, 0)
+            value += self.weights["strength"] * (gain + grows) / usual
             places = {
                 (m.zone, m.slot): m
                 for m in moves
@@ -149,13 +223,13 @@ class ShopPolicy:
             else:
                 needed = full and card.cost <= state.gold + SALE
             if needed and (sale := self._sale(state, moves, keep=card)):
-                yield value + WEIGHTS["must sell"], sale, gain
+                yield value + self.weights["must sell"], sale, gain
 
     def _price(self, card: Card, state: GameState) -> float:
         """What a character's level and cost say about it."""
         level = self.catalog[card.template].level
-        value = WEIGHTS["level"] * level + WEIGHTS["cost"] * card.cost
-        return value + WEIGHTS["level early"] * level * (state.level < TIERS_END)
+        value = self.weights["level"] * level + self.weights["cost"] * card.cost
+        return value + self.weights["level early"] * level * (state.level < TIERS_END)
 
     def appeal(self, card: Card, state: GameState) -> float:
         """What makes a character better or worse than others of its level."""
@@ -164,31 +238,32 @@ class ShopPolicy:
         if state.level < TIERS_END:
             # Later our player buys Golden Chickens only to sell them again.
             value = HABITS["characters below level 4"].get(params.name, value)
-            value += WEIGHTS["tier"] * TIERS.get(params.name, 0)
-        value += WEIGHTS["pair"] * card.makes_pair
-        value += WEIGHTS["triple"] * card.makes_triple
+            value += self.weights["tier"] * TIERS.get(params.name, 0)
+        value += self.weights["pair"] * card.makes_pair
+        value += self.weights["triple"] * card.makes_triple
         # Good and Evil are on nearly every card, so sharing them says little.
         others = [self.rate.unit(c).tribes for c in self._characters(state.board)]
         tribes = self.rate.unit(card).tribes - {"Good", "Evil"}
         shared = max((sum(t in o for o in others) for t in tribes), default=0)
-        value += WEIGHTS["tribe"] * shared
+        value += self.weights["tribe"] * shared
         if "Quest:" in plain_text(params.text):
             needed = tribes_needed(params.text)
             if not needed or any(needed & tribes for tribes in others):
-                value += WEIGHTS["quest"] * max(0, 1 - state.round / QUEST_ENDS)
+                value += self.weights["quest"] * max(0, 1 - state.round / QUEST_ENDS)
         return value
 
     def _place(self, card: Card, state: GameState, places: dict) -> Move | None:
         """Into a free slot, on the board if there is one."""
         front, back = range(4), BACK_ROW
-        supports = "Support" in self.catalog[card.template].keywords
-        for slot in (*back, *front) if supports else (*front, *back):
+        hides = self._shelter(card) > 1
+        for slot in (*back, *front) if hides else (*front, *back):
             if slot not in state.board and (Zone.CHARACTER, slot) in places:
                 return places[Zone.CHARACTER, slot]
         for slot in HAND_SLOTS:
             if slot not in state.hand and (Zone.HAND, slot) in places:
                 return places[Zone.HAND, slot]
-        return next(iter(places.values()), None)  # completes a triple
+        # Completes a triple with no room: into the hand, where the three merge.
+        return places.get((Zone.HAND, 0)) or next(iter(places.values()), None)
 
     def _sale(self, state: GameState, moves: list[Move], keep: Card) -> Move | None:
         """Selling the character we would miss the least, but no copy of `keep`."""
@@ -214,7 +289,7 @@ class ShopPolicy:
             value += KEEP_LEVEL * unit.params.level + KEEP_ON_BOARD * here
             value += KEEP_PAIR * (copies[card.template] > 1)
             if found := _RESALE.search(plain_text(unit.params.text)):
-                value += WEIGHTS["cost"] * (int(found[1]) - SALE)
+                value += self.weights["cost"] * (int(found[1]) - SALE)
             shared = [tribes[t] - here for t in unit.tribes - {"Good", "Evil"}]
             return value + KEEP_TRIBE * max(shared, default=0)
 
@@ -233,18 +308,57 @@ class ShopPolicy:
         )
         for casts in spells.values():
             card, text = casts[0].card, self._text(casts[0].card)
+            if text.startswith(DISCOUNT) and not self._discount_pays(state, card):
+                continue
+            if text.startswith(RECRUITS) and not self._room(state):
+                continue
+            if hurts := _HURTS_US.search(text):
+                value = self._worth_the_pain(state, card, int(hurts[1]))
+                if value is not None:
+                    yield value, casts[0]
+                continue
             if not (move := self._aim(state, casts)):
                 continue
             if text.startswith(CONSUMES) and move.target and (
                 move.target.zone == Zone.CHARACTER
             ):  # fmt: skip
                 continue  # nothing to spare
-            value = WEIGHTS["cast"] + WEIGHTS["cast round"] * _progress(state)
+            value = self.weights["cast"] + self.weights["cast round"] * _progress(state)
             value += HABITS["spells"].get(self.catalog[card.template].name, 0.0)
-            value += WEIGHTS["cast loved"] * loved
-            value += WEIGHTS["cast xp"] * ("XP" in text)
-            value += WEIGHTS["cast free"] * (card.cost == 0 and "another spell" in text)
+            value += self.weights["cast loved"] * loved
+            value += self.weights["cast xp"] * ("XP" in text)
+            free = card.cost == 0 and "another spell" in text
+            value += self.weights["cast free"] * free
             yield value, move
+
+    def _worth_the_pain(
+        self, state: GameState, spell: Card, damage: int
+    ) -> float | None:
+        """The value of gold paid for with health, or None if it is not worth it.
+
+        It is when the gold buys a character we want most of all, and could not
+        afford without it. Never when our health is low.
+        """
+        gives = _GOLD.search(self._text(spell))
+        if not gives or state.health - damage <= LOW_HEALTH:
+            return None
+        richer = copy(state)
+        gold = state.gold - spell.cost + int(gives[1])
+        richer.players = state.players | {state.me: replace(state.player, gold=gold)}
+        richer.cards = {
+            card.id: replace(card, movable=card.cost <= gold)
+            if card.zone == Zone.SHOP
+            else card
+            for card in state.cards.values()
+            if not self._is(card, "Spell")  # only one can be cast
+        }
+        options = self.values(richer, legal_moves(richer, self.catalog))
+        if not options:
+            return None
+        value, best = max(options, key=lambda option: option[0])
+        if best.kind != "buy" or best.card.cost <= state.gold:
+            return None
+        return value
 
     def _aim(self, state: GameState, casts: list[Move]) -> Move | None:
         """The best target: whoever gains most, or whom we would miss least.
@@ -289,15 +403,19 @@ class ShopPolicy:
     def _play_from_hand(self, state: GameState, moves: list[Move]) -> Move | None:
         """Fill an empty slot, or replace a weaker character on the board."""
         best, best_gain = None, BETTER
+        full = len(state.board) >= BOARD_SIZE
+        board = {card.id for card in state.board.values()}
         for card in self._characters(state.hand):
-            if card.id in self._played:
-                continue  # stats change with the position: do not swap forever
+            # Stats change with the position, so do not swap forever. A slot that
+            # was emptied since may be filled with a card played before.
+            if card.id in self._played and (full or self._played[card.id] == board):
+                continue
             places = {
                 (m.zone, m.slot): m
                 for m in moves
                 if m.kind == "play" and m.card.id == card.id
             }
-            if len(state.board) < BOARD_SIZE:
+            if not full:
                 gain, move = self.rate.gain(card, state), None
                 if places:
                     move = self._place(card, state, places)
@@ -308,7 +426,7 @@ class ShopPolicy:
             if move and gain > best_gain:
                 best, best_gain = move, gain
         if best:
-            self._played.add(best.card.id)
+            self._played[best.card.id] = board
         return best
 
     # The end of the turn
@@ -317,14 +435,44 @@ class ShopPolicy:
         return any(card.makes_triple for card in self._characters(state.shop))
 
     def _finish(self, state: GameState, moves: list[Move]) -> Move:
-        """Lock the shop if it has something for next round, then end the turn."""
+        """Tidy the board, lock a shop worth keeping, then end the turn."""
+        if move := self._arrange(state, moves):
+            return move
         by_kind = {move.kind: move for move in moves}
         if not state.shop_locked and "lock" in by_kind:
             enough = LOCK_EARLY if state.round <= EARLY else LOCK
+            has_room = len(state.board) < BOARD_SIZE
             for card in self._characters(state.shop):
-                if self.appeal(card, state) >= enough:
+                cheap = card.cost < self.catalog[card.template].cost
+                if self.appeal(card, state) >= enough or (cheap and has_room):
                     return by_kind["lock"]
         return by_kind.get("end turn") or self.rng.choice(moves)
+
+    def _shelter(self, card: Card) -> int:
+        """How much a character belongs in the back row."""
+        params = self.catalog[card.template]
+        if "Support" in params.keywords:
+            return 3  # does nothing anywhere else
+        if params.name in FRAGILE:
+            return 2
+        return int("Ranged" in params.keywords)
+
+    def _arrange(self, state: GameState, moves: list[Move]) -> Move | None:
+        """The next move towards the places in positions.py, or None when done."""
+        board = {card.id: card for card in self._characters(state.board)}
+        if self._places.keys() != board.keys():
+            # Kept until someone comes or goes: supports change the attack it is
+            # based on, so working it out again could go on forever.
+            self._places = arrange(board.values(), self.catalog)
+        for card_id, slot in sorted(self._places.items(), key=lambda item: item[1]):
+            if board[card_id].slot == slot or (card_id, slot) in self._arranged:
+                continue
+            for move in moves:
+                if move.kind == "reposition" and move.card.id == card_id:
+                    if (move.zone, move.slot) == (Zone.CHARACTER, slot):
+                        self._arranged.add((card_id, slot))
+                        return move
+        return None
 
     # Picks
 
@@ -337,7 +485,7 @@ class ShopPolicy:
             return max(
                 picks,
                 key=lambda m: self.appeal(m.card, state)
-                + WEIGHTS["level"] * self.catalog[m.card.template].level,
+                + self.weights["level"] * self.catalog[m.card.template].level,
             )
         if not all(self._is(m.card, "Treasure") for m in picks):
             return self.rng.choice(picks)
@@ -346,10 +494,15 @@ class ShopPolicy:
             known = self.catalog.get(card.template) if card else None
             return known.level if known else 0
 
-        best = max(picks, key=lambda m: (self.rate.gain(m.card, state), -level(m.target)))
+        def gain(move: Move) -> float:
+            if move.target:
+                return self.rate.trade(move.card, move.target, state)
+            return self.rate.gain(move.card, state)
+
+        best = max(picks, key=lambda m: (gain(m), -level(m.target)))
         skip = next((move for move in moves if move.kind == "skip"), None)
-        if skip and best.target and level(best.target) > level(best.card):
-            return skip  # what we have is better
+        if skip and best.target and gain(best) < BETTER:
+            return skip  # what we have is as good, and skipping pays gold
         return best
 
     # Helpers
@@ -367,6 +520,17 @@ class ShopPolicy:
     def _usual(self, state: GameState) -> float:
         """Strength of a typical card on our board."""
         return self.rate.board(state.board.values()) / BOARD_SIZE + 5
+
+
+def _count(costs: list[int], gold: int) -> int:
+    """How many of these the gold buys, the cheapest first."""
+    bought = 0
+    for cost in sorted(costs):
+        gold -= cost
+        if gold < 0:
+            break
+        bought += 1
+    return bought
 
 
 def _progress(state: GameState) -> float:

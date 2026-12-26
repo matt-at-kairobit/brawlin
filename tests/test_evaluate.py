@@ -3,7 +3,15 @@ from dataclasses import replace
 
 from brawlin import catalog
 from brawlin.catalog import CardParams
-from brawlin.evaluate import Aura, Evaluator, aura, summons, support, tribes_needed
+from brawlin.evaluate import (
+    TREASURE_LEVEL,
+    Aura,
+    Evaluator,
+    aura,
+    summons,
+    support,
+    tribes_needed,
+)
 from brawlin.protocol import Zone
 from brawlin.session import load
 from brawlin.state import GameState
@@ -170,6 +178,32 @@ class EvaluatorTest(unittest.TestCase):
         new = shown(1, zone=Zone.SHOP, attack=4, health=4)
         self.assertLessEqual(self.rate.gain(new, state), 0)
 
+    def test_trading_treasures(self):
+        catalog = {
+            1: params(1, "Pig", 2, 5, 5, tribes=["Animal"]),
+            20: params(20, "Orb", 3, 0, 0, "Your characters have +1/+1.", "Treasure"),
+            21: params(21, "Mine", 3, 0, 0, "Your Dwarves have +2/+2.", "Treasure"),
+            22: params(22, "Odd", 3, 0, 0, "Something strange.", "Treasure"),
+            23: params(23, "Odder", 5, 0, 0, "Something strange.", "Treasure"),
+        }
+        rate, state = Evaluator(catalog), GameState()
+        for slot in range(4):
+            mine = card(f"{slot:032x}", Zone.CHARACTER, slot, template=1,
+                        attack=5, health=5)  # fmt: skip
+            state.cards[mine.id] = mine
+
+        def trade(new, old):
+            cards = [card(f"{t:032x}", template=t) for t in (new, old)]
+            return rate.trade(*cards, state)
+
+        self.assertAlmostEqual(trade(20, 20), 0)
+        self.assertAlmostEqual(trade(22, 20), -8)  # four characters lose +1/+1
+        self.assertAlmostEqual(trade(20, 22), 8)
+        self.assertAlmostEqual(trade(23, 22), 2 * TREASURE_LEVEL * 40)
+        self.assertAlmostEqual(trade(21, 22), -3 * TREASURE_LEVEL * 40)  # no Dwarves
+        mine = card("ff" * 16, template=21)
+        self.assertAlmostEqual(rate.gain(mine, state), 0)
+
     def test_treasures(self):
         self.assertGreater(self.gain(21, 2, 2), self.gain(20, 2, 2))
         self.assertGreater(self.gain(20, 1, 1), self.gain(21, 1, 1))
@@ -215,6 +249,42 @@ class EvaluatorTest(unittest.TestCase):
         self.assertAlmostEqual(gain(8, 7, attack=9, health=9), 6 - 18)  # golden Imp
         self.assertAlmostEqual(gain(9, 2, attack=1, health=1), 8 - 2)
         self.assertIsNone(gain(9, 5, attack=4, health=4))
+
+    def test_a_transformed_character_loses_what_its_own_text_gave(self):
+        known = {p.uuid: p for p in (
+            params(1, "Knight", 4, 14, 14, "+14/+14 if you have 20 or less health.",
+                   tribes=["Good"], golden=True),
+            params(2, "Vulture", 4, 6, 6, tribes=["Evil"], golden=True),
+            params(3, "Crafty", 4, 4, 4, "+4/+4 for each Treasure you have.",
+                   tribes=["Good"], golden=True),
+            params(4, "Faeries", 4, 2, 2, "I have the Attack of your strongest Evil "
+                   "character and the Health of your healthiest Good character.",
+                   tribes=["Good"], golden=True),
+            params(5, "Shard", 2, 0, 0, "Transform a Good character into a new random "
+                   "Evil character of the same level. Give it +1/+1 permanently.",
+                   "Spell"),
+        )}  # fmt: skip
+        rate = Evaluator(known)
+
+        def gain(target, attack, health, ours=40, treasures=0):
+            state = GameState()
+            state.apply(shop_phase(9))
+            state.players[state.me] = replace(state.player, health=ours)
+            old = card("ab" * 16, Zone.CHARACTER, template=target, golden=True,
+                       attack=attack, health=health)  # fmt: skip
+            state.cards[old.id] = old
+            for n in range(treasures):
+                hat = card(f"{n}" * 32, Zone.TREASURE, n, template=99)
+                state.cards[hat.id] = hat
+            return rate.transform_gain(card("cd" * 16, template=5), state, old)
+
+        # In a live game a 45/33 knight became a 24/12 vulture. (Uneven
+        # attack and health count a little differently, so this is not exact.)
+        self.assertAlmostEqual(gain(1, 45, 33, ours=11), (24 + 12) - (45 + 33), delta=2)
+        # With more health it has no such bonus, and keeps all it gained.
+        self.assertAlmostEqual(gain(1, 45, 33, ours=30), (38 + 26) - (45 + 33), delta=2)
+        self.assertAlmostEqual(gain(3, 13, 13, treasures=2), (8 + 8) - 26, delta=2)
+        self.assertAlmostEqual(gain(4, 30, 30), (7 + 7) - 60, delta=2)
 
     def test_tribes_changed_by_the_server(self):
         pig = replace(shown(1), subtypes=[5])

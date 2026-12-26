@@ -73,14 +73,12 @@ def _casts(state: GameState, card: Card):
 def _buys(state: GameState, card: Card):
     board, hand = state.board, state.hand
     room = len(board) < len(BOARD_SLOTS) or len(hand) < len(HAND_SLOTS)
-    if room:
-        # Whatever is in the way is pushed to a free slot.
+    # Whatever is in the way is pushed to a free slot. With no room at all, a card
+    # that completes a triple still fits: the three merge at once.
+    if room or card.makes_triple:
         for slot in BOARD_SLOTS:
             yield _move("buy", card, Zone.CHARACTER, slot)
-    for slot in HAND_SLOTS:
-        # With no room at all, a card that completes a triple still fits: the
-        # three merge at once.
-        if room or card.makes_triple:
+        for slot in HAND_SLOTS:
             yield _move("buy", card, Zone.HAND, slot)
 
 
