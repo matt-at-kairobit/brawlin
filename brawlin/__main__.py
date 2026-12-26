@@ -127,6 +127,11 @@ def _play(args: argparse.Namespace) -> int:
         return 1
     cards = catalog.load(args.cards)
     bot = BOTS[args.strategy]
+    try:
+        bot.prepare()  # before a game waits for us
+    except (ImportError, OSError) as error:
+        print(f"The {bot.strategy} bot cannot play: {error}", file=sys.stderr)
+        return 1
     # Taken now: the code may be edited while a long run is playing.
     about = {
         "strategy": bot.strategy,

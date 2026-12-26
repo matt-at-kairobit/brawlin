@@ -63,7 +63,69 @@ Then 300 new league games, two seats for each:
 
 It was 1.60 +/- 0.23 places ahead of `shop` and 1.64 +/- 0.27 ahead of `royals`.
 
-### How it wins
+### The second run
+
+Another 150 minutes with [the new rules for places](positions.md), 167 rounds, for 10,656
+games in total. It played its former self, which used the new rules too: 120 games with
+four seats each, and 120 with two seats for each of four players.
+
+| | Place | Won | Top 4 | Behind it |
+|---|---|---|---|---|
+| **Trained, 10,656 games**: four seats | 3.91 | 21% | 60% | |
+| Trained, 2,640 games: four seats | 5.09 | 4% | 40% | 1.18 +/- 0.29 |
+| **Trained, 10,656 games**: two seats | 3.23 | 29% | 73% | |
+| Trained, 2,640 games: two seats | 4.15 | 12% | 58% | 0.92 +/- 0.41 |
+| Royals: two seats | 5.14 | 8% | 36% | 1.91 +/- 0.40 |
+| Shop: two seats | 5.47 | 2% | 33% | 2.24 +/- 0.37 |
+
+It keeps fewer characters it does not play in the hand from round 8 on (1.7, was 2.4). It
+fights with an empty place more often (7% of those rounds, was 2%), but seldom with a
+character in the hand that could fill it (1%).
+
+From round 10 on it now has Wombats in Disguise in 55% of its boards (was 20%), Friendly
+Spirit in 58% (34%), Shadow Assassin in 57% (30%), Baba Yaga in 40% (22%) and Wretched
+Mummy in 27% (14%): characters that leave something behind when they die, next to
+Slay. It uses Sporko less.
+
+The engine is a little less sure about its new favourites: from round 9 on, recorded
+fights with Wombats in Disguise come out exactly the same in 71% (of only 28), and with
+Friendly Spirit in 78% (of 73), against 85% for all.
+
+Its first three Practice games, on 2026-12-25, ended in places 2, 1 and 2:
+
+| Rounds | Fights won | Of |
+|---|---|---|
+| 1-7 | 2 | 21 |
+| 8-15 | 22 | 23 (and one draw) |
+| 16 on | 4 | 13 |
+
+The player before it won 15 of 21 in rounds 1 to 7, with boards that were about as
+strong. The league does not show such a difference: there the new rules for places win
+more of the fights in rounds 1 to 7 (994 to 829), and the two networks are even
+(854 to 875). So it was probably luck, or something about the server's bots.
+
+In the last rounds of both games it did not win, it gave away its strongest character:
+
+- Shard of the Ice Queen turned an upgraded Gingerbread Knight (45/33) into an upgraded
+  Bearded Vulture (24/12), just before the fight that ended the game. The evaluator
+  thought that the new character keeps the +14/+14 from the Knight's own text.
+- It sold an upgraded Hercules (59/57) and bought a plain Jormungand (29/27).
+
+League games end after 17 rounds or so, and only 6% of the turns it practises are in
+round 16 or later. These live games lasted 14 to 23 rounds.
+
+### Two guards
+
+`LearnedPolicy` now leaves out two kinds of moves, whatever the network says:
+
+- transforming a character when that makes it weaker on average. The evaluator also
+  counts correctly now what a character loses with its own text.
+- selling the strongest character on the board, from round 8 on.
+
+In 130 league games with and without them there was no difference (0.03 +/- 0.28 places),
+as these mistakes are rare there. They would have prevented both live mistakes above.
+
+### How the first one won
 
 Its boards have no more attack and health than those of the others (172 in round 10,
 against 181 for `shop` and 162 for `royals`), but they work together better: Ranged
@@ -90,9 +152,33 @@ For all fights from round 9 on, when most of them turn up, that is 85%.
 Most are about as good as other late fights. Evil Eye and Mimic, which double other
 cards, are a little worse and the first to look at.
 
+## On the server
+
+    python -m brawlin play --strategy trained
+
+Its first three Practice games, on 2026-12-25, ended in places 5, 2 and 1. It won 32 of 45
+fights (71%). In 13 games before that our other bots, in several versions, finished 6.5th
+on average, never better than 3rd, and won about a quarter of their fights. Three games
+are few, but a difference this large would be rare by chance (about 1 in 100).
+
+It lost the first game with (1) four characters stuck in the hand for the last five rounds
+and (2) Court Wizards, who are Ranged, in the front row. In the second it fought round 12 with
+two empty places on the board.
+
+Since then [the rules for places](positions.md) are new, which is about the second of these.
+
+Before those games it had played against the simulated server in the tests. On 63,125
+states that the real server sent in recorded games and bot logs, it always had a legal
+move, within 10 ms.
+
+- The hero is picked at random: in training it was always dealt one.
+- A turn ends after 40 moves, as for the other bots. In the league 6 of 4,349 turns were
+  longer, all with about 1,000 gold or more (from the Holy Grail) to roll with.
+- Without numpy or its network it stops before logging in.
+
 ## Limits
 
 - It learns to beat the players at its table. That is not the same as beating people or
   the server's Practice bots, so a live game stays the real test.
 - Heroes and cards the engine does not know are not learned ([game.md](game.md)).
-- Where cards stand still follows the rules of the shop policy.
+- Where cards stand follows [fixed rules](positions.md).

@@ -292,12 +292,15 @@ class PolicyTest(unittest.TestCase):
         self.assertTrue(self.fruit(wanted, health=18)[0])
 
     def arranged(self, *templates):
+        return list(self.places(*templates).values())
+
+    def places(self, *templates):
         """The board after tidying it, as templates by slot."""
         policy, state = ShopPolicy(CATALOG), table(*board(*templates), money=0)
         for _ in range(9):
             move = policy.choose(state, legal_moves(state, CATALOG))
             if move.kind != "reposition":
-                return [c.template for c in state.board.values()]
+                return {s: c.template for s, c in sorted(state.board.items())}
             if other := state.board.get(move.slot):
                 state.cards[other.id] = replace(other, slot=move.card.slot)
             state.cards[move.card.id] = replace(move.card, slot=move.slot)
@@ -305,19 +308,16 @@ class PolicyTest(unittest.TestCase):
 
     def test_hides_what_only_works_alive(self):
         # Creeper (16) goes to the back row, but Support (4) goes first.
-        self.assertEqual(self.arranged(16, 1, 1, 1, 1, 3, 1), [3, 1, 1, 1, 1, 16, 1])
-        self.assertEqual(self.arranged(16, 1, 1, 1, 4, 17, 4), [17, 1, 1, 1, 4, 16, 4])
-        self.assertEqual(self.arranged(4, 1, 1, 1, 16, 4, 4), [16, 1, 1, 1, 4, 4, 4])
-        self.assertEqual(self.arranged(16, 1, 1, 1, 4, 4, 4), [16, 1, 1, 1, 4, 4, 4])
+        self.assertEqual(self.arranged(16, 1, 1, 1, 1, 3, 1), [3, 1, 1, 1, 1, 1, 16])
+        self.assertEqual(self.arranged(16, 1, 1, 1, 4, 17, 4), [17, 1, 1, 1, 4, 4, 16])
+        self.assertEqual(self.arranged(4, 1, 1, 1, 16, 4, 4), [1, 1, 16, 1, 4, 4, 4])
+        self.assertEqual(self.arranged(16, 1, 1, 1, 4, 4, 4), [1, 16, 1, 1, 4, 4, 4])
 
     def test_uses_an_empty_place_in_the_back_row(self):
-        policy, state = ShopPolicy(CATALOG), table(*board(1, 16, 1), money=0)
-        move = policy.choose(state, legal_moves(state, CATALOG))
-        self.assertEqual((move.kind, move.card.template), ("reposition", 16))
-        self.assertIn(move.slot, (4, 5, 6))
+        self.assertEqual(self.places(1, 16, 1), {0: 1, 1: 1, 4: 16})
         # And a new one goes there at once.
         state = table(*board(1), shop(16, 0, cost=1))
-        found = policy.values(state, legal_moves(state, CATALOG))
+        found = ShopPolicy(CATALOG).values(state, legal_moves(state, CATALOG))
         self.assertTrue(any(m.kind == "buy" and m.slot == 5 for _, m in found))
 
     def test_with_no_room_a_triple_goes_into_the_hand(self):
@@ -466,7 +466,10 @@ class PolicyTest(unittest.TestCase):
         state = table(*board(3, 3, 1, 3, 3, 3, 3), *hand(3), money=0)
 
         def choose():
-            return policy.choose(state, legal_moves(state, CATALOG))
+            moves = legal_moves(state, CATALOG)
+            while (move := policy.choose(state, moves)).kind == "reposition":
+                pass  # places are another matter: see test_positions.py
+            return move
 
         self.assertEqual(choose().kind, "play")
         self.assertEqual(choose().kind, "end turn")

@@ -20,7 +20,10 @@ MOST_GAMES = 30  # in one run, about five hours
 MOST_FAILURES = 2  # in a row
 
 # Everything that decides a move. Changing any of it makes a new version.
-DECIDING = ("bot.py", "evaluate.py", "habits.json", "moves.py", "policy.py", "state.py")
+DECIDING = (
+    "bot.py", "evaluate.py", "habits.json", "moves.py", "policy.py", "positions.py",
+    "state.py",
+)  # fmt: skip
 
 
 def version(files: Iterable[str] = (), folder: Path = Path(__file__).parent) -> str:

@@ -35,6 +35,7 @@ BAGS = ("board", "hand", "treasures", "shop", "hero")
 EMBEDDING = 12  # numbers that describe a card, all learned
 HIDDEN = 96
 NOTHING = 0  # the number of "no card"
+KEEPS_BEST = 8  # from this round on, the strongest character is not for sale
 
 
 @dataclass(frozen=True)
@@ -434,15 +435,20 @@ class LearnedPolicy(ShopPolicy):
         super().__init__(catalog, rng)
         self.model = model or shipped()
         self.encoder = Encoder(catalog, self.model.names)
+        self._ending = False  # the turn: only places are left to change
 
     def choose(self, state: GameState, moves: list[Move]) -> Move:
         if state.round != self._round:
-            self._round, self._played, self._arranged = state.round, {}, set()
+            self._new_round(state)
+            self._ending = False
+        if self._ending and not state.choice:
+            return self._end(state, moves)
         found = [
             option
             for option in options(state, moves, self)
             # Two cards could take each other's place forever.
             if not (option.kind == "play" and option.card.id in self._played)
+            and not self._wasteful(option, state)
         ]
         if not found:
             return self.rng.choice(moves)
@@ -450,11 +456,35 @@ class LearnedPolicy(ShopPolicy):
         batch = Batch([view], len(self.model.names))
         chances = softmax(self.model.network.scores(batch), batch)
         best = found[self._row(view, chances)]
-        if best.kind in ("end turn", "lock") and (move := self._arrange(state, moves)):
-            return move
+        if best.kind == "end turn":
+            self._ending = True
+            return self._end(state, moves)
         if best.kind == "play":
             self._played[best.card.id] = set()
         return best.move
+
+    def _wasteful(self, option: Option, state: GameState) -> bool:
+        """Mistakes that it still makes in live games, mostly late, where league games
+        gave it little practice: selling its strongest character, or transforming one
+        into something that is probably worse."""
+        rate = self.encoder.rules.rate
+        if option.kind == "sell":
+            board = self._characters(state.board)
+            if state.round < KEEPS_BEST or option.card not in board:
+                return False
+            best = max(board, key=lambda card: rate.character(rate.unit(card)))
+            return len(board) > 1 and option.card == best
+        if option.kind != "cast" or not option.target:
+            return False
+        if not self.encoder._transforms(option.card):
+            return False
+        gain = rate.transform_gain(option.card, state, option.target)
+        return gain is not None and gain <= 0
+
+    def _end(self, state: GameState, moves: list[Move]) -> Move:
+        """Everyone to their place, and then the fight."""
+        ending = next(move for move in moves if move.kind == "end turn")
+        return self._arrange(state, moves) or ending
 
     def _row(self, view: View, chances: np.ndarray) -> int:
         return favourite(view, chances)

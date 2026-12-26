@@ -2,6 +2,7 @@ import random
 import tempfile
 import unittest
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 try:
@@ -14,17 +15,19 @@ from brawlin.fight import Cards
 from brawlin.game import Game
 from brawlin.imitate import Decision, taken
 from brawlin.learned import (
-    KINDS, MODEL, Batch, Encoder, LearnedPolicy, Model, Network, View, favourite,
-    options, softmax,
+    KINDS, MODEL, TRAINED, Batch, Encoder, LearnedPolicy, Model, Network, Option, View,
+    favourite, options, shipped, softmax,
 )  # fmt: skip
-from brawlin.moves import legal_moves
+from brawlin.moves import Move, legal_moves
 from brawlin.policy import ShopPolicy
 from brawlin.protocol import Zone
 from brawlin.shop import Shop, Stock
 from brawlin.shop_replay import Action
+from brawlin.state import GameState
 from tests.test_capture import CATALOG as CARDS
 from tests.test_capture import RECORDINGS
 from tests.test_game import ALL, CATALOG, NOBODY
+from tests.test_state import card, shop_phase
 
 CHARACTER, HAND, SHOP = Zone.CHARACTER, Zone.HAND, Zone.SHOP
 
@@ -105,6 +108,48 @@ class OptionsTest(unittest.TestCase):
         self.assertEqual(len(seen.options), len(found))
         self.assertTrue(np.isfinite(seen.options).all())
         self.assertEqual(seen.bags[0], (names.index("Pig"),))
+
+
+@unittest.skipUnless(CARDS.exists() and TRAINED.exists(), "no cards or trained player")
+class MistakesTest(unittest.TestCase):
+    """What it did in live games and is not allowed to do any more."""
+
+    def setUp(self):
+        self.cards = catalog.load(CARDS)
+        self.policy = LearnedPolicy(self.cards, random.Random(1), shipped(TRAINED))
+
+    def wasteful(self, kind, name, target=None, number=19, health=5, others=("Good Boy",)):
+        state = GameState()
+        state.apply(shop_phase(number))
+        state.players[state.me] = replace(state.player, health=health)
+
+        def put(item, zone, slot):
+            name, golden, attack, power = item
+            template = next(p.uuid for p in self.cards.values()
+                            if p.name == name and p.golden == golden)  # fmt: skip
+            new = card(f"{zone:x}{slot}".ljust(32, "0"), zone, slot, template=template,
+                       golden=golden, attack=attack, health=power)  # fmt: skip
+            state.cards[new.id] = new
+            return new
+
+        for slot, other in enumerate(others, 1):
+            put((other, False, 8, 9), CHARACTER, slot)
+        first = put(name, SHOP if kind == "cast" else CHARACTER, 0)
+        aim = put(target, CHARACTER, 0) if target else None
+        move = Move(kind, (), first, target=aim)
+        return self.policy._wasteful(Option(kind, move, first, aim), state)
+
+    def test_the_strongest_is_not_for_sale(self):
+        best = ("Hercules", True, 59, 57)
+        self.assertTrue(self.wasteful("sell", best))
+        self.assertFalse(self.wasteful("sell", best, number=5))  # still building
+        self.assertFalse(self.wasteful("sell", best, others=()))  # nothing else to sell
+        self.assertFalse(self.wasteful("sell", ("Blind Mouse", False, 2, 2)))
+
+    def test_no_transforming_for_the_worse(self):
+        shard = ("Shard of the Ice Queen", False, 0, 0)
+        self.assertTrue(self.wasteful("cast", shard, ("Gingerbread Knight", True, 45, 33)))
+        self.assertFalse(self.wasteful("cast", shard, ("Ogre Princess", False, 4, 2)))
 
 
 class NetworkTest(unittest.TestCase):

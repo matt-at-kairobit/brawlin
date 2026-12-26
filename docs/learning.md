@@ -8,7 +8,8 @@ python -m brawlin league learned shop royals random
 The first command teaches a small neural network to choose what our own player chose in
 recorded games. It works offline and takes about two minutes. The result,
 `brawlin/imitation.npz`, plays in [the league](league.md) as `learned`. It has never
-played on a server, and `brawlin play` does not offer it.
+played on a server, and `brawlin play` only offers the player that came out of
+[training.md](training.md).
 
 This network copies, it does not learn from winning or losing. It is the starting point
 for [training.md](training.md), which does.

@@ -7,6 +7,7 @@ from brawlin.client import GameClient
 from brawlin.evaluate import Evaluator
 from brawlin.moves import legal_moves
 from brawlin.policy import ShopPolicy
+from brawlin.positions import arrange
 from brawlin.protocol import Zone
 from brawlin.royals import GROWS, GROWTH_SHARE, RoyalsEvaluator, RoyalsPolicy
 from tests import fake_game
@@ -277,8 +278,10 @@ class PolicyTest(unittest.TestCase):
 
     def test_a_refused_swap_is_not_repeated(self):
         state, policy = table([7, 2, 2, 2, 2, 1, 1], money=0), self.policy()
-        kinds = [policy.choose(state, legal_moves(state, CATALOG)).kind for _ in "12"]
-        self.assertEqual(kinds, ["reposition", "end turn"])
+        moves = [policy.choose(state, legal_moves(state, CATALOG)) for _ in range(8)]
+        self.assertEqual((moves[0].kind, moves[-1].kind), ("reposition", "end turn"))
+        swaps = [(m.card.id, m.slot) for m in moves if m.kind == "reposition"]
+        self.assertEqual(len(swaps), len(set(swaps)))
 
     def test_a_useful_treasure_is_not_swapped_for_a_useless_one(self):
         self.assertEqual(self.pick(23, old=(21, 21, 21)), (None, None))
@@ -286,9 +289,8 @@ class PolicyTest(unittest.TestCase):
 
     def test_the_back_row_is_for_ranged_and_support(self):
         state = table([7, 2, 2, 2, 2, 1, 1], money=0)
-        move = self.choose(state)
-        self.assertEqual((move.kind, move.card.template), ("reposition", 7))
-        self.assertEqual((move.zone, move.slot), (BOARD, 4))  # where the best one hides
+        places = arrange(state.board.values(), CATALOG)
+        self.assertEqual(places[state.board[0].id], 4)
         for cards in ([2, 2, 2, 2, 7, 1, 1], [7, 7, 2, 2, 7, 7, 7]):
             with self.subTest(cards):
                 self.assertEqual(self.choose(table(cards, money=0)).kind, "end turn")
@@ -307,7 +309,7 @@ class RoyalsBotTest(unittest.TestCase):
                 self.assertTrue(game.finished)
 
     def test_can_be_chosen(self):
-        self.assertEqual(set(BOTS), {"shop", "royals", "random"})
+        self.assertEqual(set(BOTS), {"shop", "royals", "trained", "random"})
         self.assertEqual(BOTS["royals"].files, ("royals.py",))
 
 

@@ -250,6 +250,42 @@ class EvaluatorTest(unittest.TestCase):
         self.assertAlmostEqual(gain(9, 2, attack=1, health=1), 8 - 2)
         self.assertIsNone(gain(9, 5, attack=4, health=4))
 
+    def test_a_transformed_character_loses_what_its_own_text_gave(self):
+        known = {p.uuid: p for p in (
+            params(1, "Knight", 4, 14, 14, "+14/+14 if you have 20 or less health.",
+                   tribes=["Good"], golden=True),
+            params(2, "Vulture", 4, 6, 6, tribes=["Evil"], golden=True),
+            params(3, "Crafty", 4, 4, 4, "+4/+4 for each Treasure you have.",
+                   tribes=["Good"], golden=True),
+            params(4, "Faeries", 4, 2, 2, "I have the Attack of your strongest Evil "
+                   "character and the Health of your healthiest Good character.",
+                   tribes=["Good"], golden=True),
+            params(5, "Shard", 2, 0, 0, "Transform a Good character into a new random "
+                   "Evil character of the same level. Give it +1/+1 permanently.",
+                   "Spell"),
+        )}  # fmt: skip
+        rate = Evaluator(known)
+
+        def gain(target, attack, health, ours=40, treasures=0):
+            state = GameState()
+            state.apply(shop_phase(9))
+            state.players[state.me] = replace(state.player, health=ours)
+            old = card("ab" * 16, Zone.CHARACTER, template=target, golden=True,
+                       attack=attack, health=health)  # fmt: skip
+            state.cards[old.id] = old
+            for n in range(treasures):
+                hat = card(f"{n}" * 32, Zone.TREASURE, n, template=99)
+                state.cards[hat.id] = hat
+            return rate.transform_gain(card("cd" * 16, template=5), state, old)
+
+        # In a live game a 45/33 knight became a 24/12 vulture. (Uneven
+        # attack and health count a little differently, so this is not exact.)
+        self.assertAlmostEqual(gain(1, 45, 33, ours=11), (24 + 12) - (45 + 33), delta=2)
+        # With more health it has no such bonus, and keeps all it gained.
+        self.assertAlmostEqual(gain(1, 45, 33, ours=30), (38 + 26) - (45 + 33), delta=2)
+        self.assertAlmostEqual(gain(3, 13, 13, treasures=2), (8 + 8) - 26, delta=2)
+        self.assertAlmostEqual(gain(4, 30, 30), (7 + 7) - 60, delta=2)
+
     def test_tribes_changed_by_the_server(self):
         pig = replace(shown(1), subtypes=[5])
         self.assertEqual(self.rate.unit(pig).tribes, {"Dwarf"})

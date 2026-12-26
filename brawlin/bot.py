@@ -1,4 +1,4 @@
-"""Bots that play a game to the end: one at random, one with a shop policy."""
+"""Bots that play a game to the end, each with its own way to choose a move."""
 
 import contextlib
 import logging
@@ -35,6 +35,10 @@ class RandomBot:
     strategy = "random"
     files: tuple[str, ...] = ()  # besides those every bot depends on
     moves_per_turn = MOVES_PER_TURN
+
+    @classmethod
+    def prepare(cls) -> None:
+        """Load what it needs, so that anything missing shows before a game starts."""
 
     def __init__(
         self,
@@ -220,7 +224,10 @@ class ShopBot(RandomBot):
 
     def __init__(self, *args, **options):
         super().__init__(*args, **options)
-        self.policy = self.policy_type(self.catalog, self.rng)
+        self.policy = self._policy()
+
+    def _policy(self) -> ShopPolicy:
+        return self.policy_type(self.catalog, self.rng)
 
     def _pick(self, moves: list[Move]) -> Move:
         return self.policy.choose(self.state, moves)
@@ -234,4 +241,27 @@ class RoyalsBot(ShopBot):
     files = ("royals.py",)
 
 
-BOTS = {bot.strategy: bot for bot in (ShopBot, RoyalsBot, RandomBot)}
+class TrainedBot(ShopBot):
+    """Learned from recorded games and then from playing itself. Needs numpy."""
+
+    strategy = "trained"
+    files = ("learned.py", "trained.npz")
+
+    @classmethod
+    def prepare(cls) -> None:
+        from .learned import TRAINED, shipped
+
+        shipped(TRAINED)
+
+    def _policy(self) -> ShopPolicy:
+        from .learned import TRAINED, LearnedPolicy, shipped
+
+        return LearnedPolicy(self.catalog, self.rng, shipped(TRAINED))
+
+    def _pick(self, moves: list[Move]) -> Move:
+        if self.state.phase is not Phase.SHOP:
+            return self.rng.choice(moves)  # a hero: it was always dealt one so far
+        return super()._pick(moves)
+
+
+BOTS = {bot.strategy: bot for bot in (ShopBot, RoyalsBot, TrainedBot, RandomBot)}

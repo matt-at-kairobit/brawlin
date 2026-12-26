@@ -21,6 +21,7 @@ from pathlib import Path
 from .catalog import CardParams
 from .evaluate import BOARD_SIZE, Evaluator, plain_text, tribes_needed
 from .moves import HAND_SLOTS, Move, legal_moves
+from .positions import FRAGILE, arrange
 from .protocol import Card, Zone
 from .state import GameState
 
@@ -66,8 +67,6 @@ BACK_ROW = (5, 4, 6)
 _RESALE = re.compile(r"\bI sell for (\d+) Gold")
 _HURTS_US = re.compile(r"\bTake (\d+) damage")
 _GOLD = re.compile(r"\+(\d+) Gold\b")
-# Works only while it lives, so it hides behind the others.
-FRAGILE = {"Darkwood Creeper"}
 CONSUMES = ("Devour", "Swallow")
 RECRUITS = "Get a random character from the shop"
 DISCOUNT = "Reduce the cost of all characters in the shop"
@@ -90,14 +89,15 @@ class ShopPolicy:
         self._round = 0
         # Cards moved from the hand this round, with the board they were moved to.
         self._played: dict[str, set[str]] = {}
-        self._arranged: set[str] = set()  # cards moved to a better row this round
+        self._places: dict[str, int] = {}  # where everyone should stand
+        self._arranged: set[tuple[str, int]] = set()  # places tried this round
 
     def choose(self, state: GameState, moves: list[Move]) -> Move:
         """The best of these legal moves."""
         if state.choice:
             return self._pick(state, moves)
         if state.round != self._round:
-            self._round, self._played, self._arranged = state.round, {}, set()
+            self._new_round(state)
         if move := self._play_from_hand(state, moves):
             return move
         values = self.values(state, moves)
@@ -106,6 +106,10 @@ class ShopPolicy:
             if best.kind != "roll" or not self._saving_for_triple(state):
                 return best
         return self._finish(state, moves)
+
+    def _new_round(self, state: GameState) -> None:
+        self._round = state.round
+        self._played, self._places, self._arranged = {}, {}, set()
 
     def values(self, state: GameState, moves: list[Move]) -> list[tuple[float, Move]]:
         """The ways to spend gold, with their values.
@@ -454,38 +458,19 @@ class ShopPolicy:
         return int("Ranged" in params.keywords)
 
     def _arrange(self, state: GameState, moves: list[Move]) -> Move | None:
-        """Move a character to the back row, in place of one that needs it less."""
-
-        def rank(card: Card) -> tuple[int, int]:
-            return self._shelter(card), card.attack
-
-        board = {card.slot: card for card in self._characters(state.board)}
-        front = [card for slot, card in board.items() if slot not in BACK_ROW]
-        back = {slot: board.get(slot) for slot in BACK_ROW}
-        for card in sorted(front, key=rank, reverse=True):
-            if card.id in self._arranged:
-                continue  # it was refused
-            free = [slot for slot, other in back.items() if other is None]
-            others = [other for other in back.values() if other]
-            # The one that needs it least; of those that do not, the strongest.
-            out = min(
-                others,
-                key=lambda c: (
-                    self._shelter(c),
-                    c.attack if self._shelter(c) else -c.attack - c.health,
-                ),
-                default=None,
-            )
-            if free and self._shelter(card):
-                slot = free[0]
-            elif out and self._shelter(card) > self._shelter(out):
-                slot = out.slot
-            else:
+        """The next move towards the places in positions.py, or None when done."""
+        board = {card.id: card for card in self._characters(state.board)}
+        if self._places.keys() != board.keys():
+            # Kept until someone comes or goes: supports change the attack it is
+            # based on, so working it out again could go on forever.
+            self._places = arrange(board.values(), self.catalog)
+        for card_id, slot in sorted(self._places.items(), key=lambda item: item[1]):
+            if board[card_id].slot == slot or (card_id, slot) in self._arranged:
                 continue
             for move in moves:
-                if move.kind == "reposition" and move.card.id == card.id:
+                if move.kind == "reposition" and move.card.id == card_id:
                     if (move.zone, move.slot) == (Zone.CHARACTER, slot):
-                        self._arranged.add(card.id)
+                        self._arranged.add((card_id, slot))
                         return move
         return None
 
