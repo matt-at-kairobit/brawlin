@@ -4,7 +4,7 @@
         print(progress)
 
 It plays league games in memory against itself, older versions of itself and the bots
-that follow rules. A second network, the critic, guesses how a game will end; what
+that follow rules. Some start late, from the boards of another game. A second network, the critic, guesses how a game will end; what
 turns out better than its guess gets encouraged (PPO). See docs/training.md.
 """
 
@@ -31,6 +31,10 @@ FIRST = 2.0  # what winning is worth on top, in places
 GAMES = 48  # between two changes to the network
 LEARNERS = 5  # seats of the player that learns
 RULES = ("shop", "royals")  # a seat for each; older versions of us get the rest
+LATE = 2  # shorter games that start from a late moment of each game
+LATE_ROUNDS = 11  # that have been played by then, or more
+LATE_HEALTH = (10, 40)  # at that moment, so that they last longer
+MOST_FAILURES = 5  # crashed games before a run gives up
 KEEP_EVERY = 10  # rounds of training until the present version joins the old ones
 OLD_ONES = 8  # that still play
 SHARPEN = 2.0  # at the start: our player's chances are too even to play well with
@@ -43,6 +47,7 @@ RATE = 5e-4
 CRITIC_RATE = 1e-3
 CURIOSITY = 0.003  # keeps it from settling too early
 CRITIC_HIDDEN = 64
+ROUND = 1  # where a view has the round, in fifteenths
 
 
 def reward(place: int) -> float:
@@ -90,7 +95,8 @@ def _prepare(cards: str | Path) -> None:
 def _play(
     job: tuple[str, Model, Model],
 ) -> tuple[list[Episode], dict[str, list[int]]]:
-    """One game: what the learners did, and the places of each kind of player."""
+    """One game and some that start from late moments in it: what the learners did in
+    all of them, and the places of each kind of player in the first."""
     seed, model, old = job
     known, stock, cards = _tables
     rng = random.Random(seed)
@@ -98,20 +104,47 @@ def _play(
     def chance() -> random.Random:
         return random.Random(rng.getrandbits(64))
 
-    seats = [("learner", Explorer(known, chance(), model)) for _ in range(LEARNERS)]
-    seats += [(name, league.PLAYERS[name](known, chance())) for name in RULES]
-    while len(seats) < league.SEATS:
-        seats.append(("older", Explorer(known, chance(), old)))
-    rng.shuffle(seats)
+    def table() -> list[tuple[str, league.Player]]:
+        names = ["learner"] * LEARNERS + [*RULES]
+        names += ["older"] * (league.SEATS - len(names))
+        rng.shuffle(names)
+        return [(name, player(name)) for name in names]
+
+    def player(name: str) -> league.Player:
+        if name in RULES:
+            return league.PLAYERS[name](known, chance())
+        return Explorer(known, chance(), model if name == "learner" else old)
+
+    seats = table()
     game = Game(stock, cards, [player for _, player in seats], rng)
-    game.play()
-    episodes, places = [], {}
-    for (name, player), seat in zip(seats, game.seats, strict=True):
+    moments = []
+    while not game.over:
+        game.play_round()
+        if LATE and game.round >= LATE_ROUNDS and not game.over:
+            moments.append(game.copy([None] * league.SEATS, chance()))
+    game.places()
+    places: dict[str, list[int]] = {}
+    for (name, _), seat in zip(seats, game.seats, strict=True):
         places.setdefault(name, []).append(seat.place)
-        if name == "learner":
-            player.episode.place = seat.place
-            episodes.append(player.episode)
+    episodes = _finished(seats, game)
+    for moment in rng.choices(moments, k=LATE) if moments else ():
+        seats = table()
+        game = moment.copy([player for _, player in seats], chance())
+        for seat in game.alive:
+            seat.shop.health = max(seat.shop.health, rng.randint(*LATE_HEALTH))
+        game.play()
+        episodes += _finished(seats, game)
     return episodes, places
+
+
+def _finished(seats: list[tuple[str, league.Player]], game: Game) -> list[Episode]:
+    """What the learners did. Those who were out from the start did nothing."""
+    found = []
+    for (name, player), seat in zip(seats, game.seats, strict=True):
+        if name == "learner" and player.episode.views:
+            player.episode.place = seat.place
+            found.append(player.episode)
+    return found
 
 
 # Learning
@@ -352,13 +385,18 @@ def train(
 ) -> Iterator[dict]:
     """Go on with the training in this file, or start one from the imitation."""
     trainer = Trainer.load(path) if Path(path).exists() else Trainer.fresh(Model.load())
-    until = time.monotonic() + minutes * 60
+    until, failures = time.monotonic() + minutes * 60, 0
     with ProcessPoolExecutor(workers, initializer=_prepare, initargs=(cards,)) as pool:
         while time.monotonic() < until:
             began = time.monotonic()
             numbers = range(trainer.games, trainer.games + GAMES)
             jobs = [(f"training {n}", trainer.model, trainer.older()) for n in numbers]
-            played = list(pool.map(_play, jobs))
+            games = [pool.submit(_play, job) for job in jobs]
+            errors = [error for game in games if (error := game.exception())]
+            failures += len(errors)
+            if failures >= MOST_FAILURES or len(errors) == len(games):
+                raise RuntimeError(f"{failures} games crashed") from errors[-1]
+            played = [game.result() for game in games if not game.exception()]
             episodes = [episode for found, _ in played for episode in found]
             result = trainer.learn(episodes)
             trainer.rounds += 1
@@ -371,10 +409,13 @@ def train(
                 for name, values in found.items():
                     places.setdefault(name, []).extend(values)
             mine = places["learner"]
+            rounds = [view.state[ROUND] * 15 for e in episodes for view in e.views]
             yield {
                 "round": trainer.rounds, "games": trainer.games,
                 "seconds": round(time.monotonic() - began, 1),
                 "won": round(mine.count(1) / len(mine), 3),
                 **{name: round(mean(values), 2) for name, values in places.items()},
                 **{name: round(value, 3) for name, value in result.items()},
+                **({"crashed": repr(errors[-1])} if errors else {}),
+                "late": round(float(np.mean(np.array(rounds) > 15.5)), 3),
             }  # fmt: skip

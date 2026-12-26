@@ -21,6 +21,10 @@ A round is 48 games and then a small change to the network.
 - **The table**: five seats for the player that learns, one each for `shop` and `royals`,
   and one for an older version of itself. Playing only against itself, it could forget
   how to beat the others.
+- **Late starts**: after each game, two shorter ones start from late moments in it (round
+  12 or later). The players still in take over those boards by chance, with at least 10
+  to 40 health, so that these games last longer. About 28% of the decisions it practises
+  are then in round 16 or later.
 - **Reward**: only the final place counts. Every place is worth the same, and the first
   counts as two places more (`FIRST`), so a build that often wins is better than one that
   finishes just as high on average but safely.
@@ -124,6 +128,31 @@ round 16 or later. These live games lasted 14 to 23 rounds.
 
 In 130 league games with and without them there was no difference (0.03 +/- 0.28 places),
 as these mistakes are rare there. They would have prevented both live mistakes above.
+
+### The third run: late starts
+
+Another 91 rounds, for 15,024 games in total (and their late starts), about 150 minutes
+on 2026-12-25. Compared in 400 games against the player from the second run, four seats
+each. For the late boards both played the same moment, with the seats swapped the second
+time.
+
+| | Ahead of the second run |
+|---|---|
+| From late boards, to round 20 or so | 0.12 +/- 0.06 places |
+| Whole games | -0.09 +/- 0.17 places |
+
+It plays late rounds slightly better: in whole games it won 385 fights from round 16 on,
+and lost 332. But it won fewer before that (5,242 to 5,397), and that evens out. In 130
+games with `shop` and `royals` at the table, its place was 3.44 and that of the second run
+3.18, no clear difference either (0.27 +/- 0.42).
+
+So `trained.npz` is still the player from the second run. The new one is in
+`data/trained-late.npz`, on the computer that trained it, and `data/training.npz` goes on
+from it. `data/training-10656.npz` goes on from the second run.
+
+A crash on the way showed a mistake in the engine: with Wand of Weirding, Knighthood
+upgraded the same character twice. Now the second time does nothing, which is assumed and
+not checked in recordings. A game that crashes is now left out, and five end the run.
 
 ### How the first one won
 

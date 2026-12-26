@@ -287,6 +287,21 @@ class WholeGameTest(unittest.TestCase):
             rng = random.Random(seed)
             self.play(lambda state, moves, rng=rng: rng.choice(moves), seed)
 
+    def test_an_upgrade_cast_twice_upgrades_once(self):
+        shop = Shop(self.stock, None, random.Random(1))
+        shop.next_round()
+        for item in list(shop.items.values()):
+            del shop.items[item.id]
+        name = "Wand of Weirding"
+        shop.add(self.stock.bare(name), TREASURE, 0)
+        spell = shop.add(self.stock.bare("Knighthood"), SHOP, 5)
+        target = shop.add(self.stock.bare("Kitty Cutpurse"), CHARACTER, 0)
+        shop.gold = 20
+        shop.cast(spell, target)
+        self.assertTrue(target.golden)
+        golden = target.params
+        self.assertEqual((target.attack, target.health), (golden.attack, golden.health))
+
     def test_the_bots_can_play_here(self):
         for policy in (ShopPolicy, RoyalsPolicy):
             for seed in range(3):

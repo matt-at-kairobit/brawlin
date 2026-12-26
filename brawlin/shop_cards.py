@@ -658,7 +658,8 @@ def _twin(shop, target) -> None:
 
 
 def _knight(shop, target) -> None:
-    shop.upgrade(target)  # without a treasure
+    if shop.stock.golden(target.params):  # not when a wand casts it a second time
+        shop.upgrade(target)  # without a treasure
 
 
 def _genie(shop, target) -> None:

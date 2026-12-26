@@ -226,6 +226,33 @@ class GameTest(unittest.TestCase):
         pairs = {frozenset(pair) for pair in game.pairs()}
         self.assertEqual(pairs, {frozenset((a, d)), frozenset((b, c))})
 
+    def test_a_copy_goes_its_own_way(self):
+        def look(game):
+            return [
+                (seat.out, seat.shop.health, seat.shop.gold, sorted(seat.shop.items))
+                for seat in game.seats
+            ]
+
+        game, same = self.game(), self.game()
+        for _ in range(4):
+            game.play_round()
+            same.play_round()
+        before = look(game)
+        others = [Idle() for _ in game.seats]
+        copies = [game.copy(others, random.Random(5)) for _ in range(2)]
+        copy = copies[0]
+        self.assertEqual((look(copy), copy.round, copy.fights), (before, 4, []))
+        self.assertEqual([seat.player for seat in copy.seats], others)
+        self.assertIs(copy.stock, game.stock)
+        self.assertTrue(all(met in copy.seats for met in copy.seats[0].met))
+        ends = [[seat.shop.state.me for seat in one.play()] for one in copies]
+        self.assertEqual(ends[0], ends[1])
+        # The first game does not notice.
+        self.assertEqual(look(game), before)
+        game.play()
+        same.play()
+        self.assertEqual(look(game), look(same))
+
     def test_health_ranks_those_out_in_the_same_round(self):
         game = self.game(players=4)
         for seat, out, health in zip(game.seats, (3, 5, 5, None), (0, -9, -2, 4)):

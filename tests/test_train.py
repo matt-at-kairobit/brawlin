@@ -155,12 +155,38 @@ class PlayTest(unittest.TestCase):
         train._prepare(CATALOG)
         self.addCleanup(setattr, train, "_tables", None)
         model = Model.load()
+        with mock.patch.object(train, "LATE", 0):
+            whole = train._play(("test 1", model, model))[0]
+        self.assertEqual(len(whole), train.LEARNERS)
         episodes, places = train._play(("test 1", model, model))
-        self.assertEqual(len(episodes), train.LEARNERS)
+        for episode in episodes[train.LEARNERS :]:  # those that started late
+            first = round(episode.views[0].state[train.ROUND] * 15)
+            self.assertGreater(first, train.LATE_ROUNDS)
+        self.assertGreater(len(episodes), train.LEARNERS)
         self.assertEqual(sorted(sum(places.values(), [])), list(range(1, 9)))
         for episode in episodes:
             self.assertEqual(len(episode.views), len(episode.rows))
             self.assertTrue(all(0 < chance <= 1 for chance in episode.chances))
+
+    def test_gives_up_when_every_game_crashes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "training.npz"
+            with (
+                mock.patch.object(train, "GAMES", 1),
+                mock.patch.object(Trainer, "older", lambda trainer: "no model"),
+                self.assertRaises(RuntimeError),
+            ):
+                next(train.train(CATALOG, path, 0.01, workers=1))
+            self.assertFalse(path.exists())
+
+    def test_a_round_of_training(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "training.npz"
+            with mock.patch.object(train, "GAMES", 1):
+                now = next(train.train(CATALOG, path, 0.01, workers=1))
+            self.assertEqual(Trainer.load(path).games, 1)
+        self.assertEqual((now["round"], now["games"]), (1, 1))
+        self.assertGreater(now["late"], 0)
 
 
 if __name__ == "__main__":

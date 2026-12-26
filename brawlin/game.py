@@ -11,6 +11,7 @@ gives places was measured in recorded games: see docs/game.md.
 
 import random
 from collections.abc import Iterator, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -113,6 +114,18 @@ class Game:
                 return
             moves = legal_moves(shop.state, self.stock.catalog)
             shop.apply(seat.player.choose(shop.state, moves))
+
+    def copy(self, players: Sequence[Player | None], rng: random.Random) -> "Game":
+        """The same game from here on, with other players and other chances. Its list of
+        fights starts empty. Only between two rounds."""
+        shared = [self.stock, self.cards, *self.stock.catalog.values()]
+        memo = {id(thing): thing for thing in shared}
+        memo |= {id(seat.player): None for seat in self.seats}
+        memo[id(self.rng)], memo[id(self.fights)] = rng, []
+        new = deepcopy(self, memo)
+        for seat, player in zip(new.seats, players, strict=True):
+            seat.player, seat.shop.rng = player, new._chance()
+        return new
 
     # Fights
 
