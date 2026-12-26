@@ -192,12 +192,7 @@ impl Fight<'_> {
 
     /// What a character makes of a bonus.
     pub fn doubled(&self, f: usize, attack: i64, health: i64) -> (i64, i64) {
-        let copies = self.copies(f);
-        match self.name(f) {
-            Name::Dubly | Name::Triply => (attack * (1 + copies), health * (1 + copies)),
-            Name::BurnBeard => (attack, health + attack * copies),
-            _ => (attack, health),
-        }
+        self.card(f).doubled(attack, health)
     }
 
     /// Soltak Ancient protects those behind it, unless they attack.

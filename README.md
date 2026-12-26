@@ -83,8 +83,8 @@ compares versions of the bot: see [docs/win-rate.md](docs/win-rate.md).
 
 ## The compiled engine
 
-`engine/` is the start of a much faster game engine in Rust, so far for fights only. It is
-optional: only `brawlin.fast` uses it. With [Rust](https://rustup.rs) installed:
+`engine/` is the start of a much faster game engine in Rust, so far for fights and
+the shop. It is optional: only `brawlin.fast` and `brawlin.fast_shop` use it. With [Rust](https://rustup.rs) installed:
 
 ```powershell
 cargo build --release --manifest-path engine/Cargo.toml

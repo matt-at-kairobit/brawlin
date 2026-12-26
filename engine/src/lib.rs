@@ -5,10 +5,14 @@ pub mod abilities;
 pub mod cards;
 pub mod chance;
 pub mod fight;
+pub mod shop;
+mod shop_cards;
+mod state;
 
 use cards::Cards;
 use chance::{Chance, Luck};
-use fight::{Fight, Fighter, InHand, Outcome, Side, NOBODY, SLOTS};
+use fight::{Fight, Fighter, InHand, Outcome, Side, SLOTS};
+use shop::{brawl, Act, Shop};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
 
@@ -59,24 +63,12 @@ impl Boards {
                 })
                 .collect();
             for _ in 0..from.next() {
-                let fighter = Fighter {
-                    card: from.card(cards),
-                    attack: from.next(),
-                    health: from.next(),
-                    slot: from.next() as usize,
-                    tribes: from.next() as u32,
-                    full: from.next(),
-                    quest: from.next(),
-                    side,
-                    bonus: (0, 0),
-                    dead: false,
-                    starter: true,
-                    became: None,
-                    reborn: false,
-                    broken: false,
-                    gained: (0, 0),
-                    root: NOBODY,
-                };
+                let (card, attack) = (from.card(cards), from.next());
+                let (health, slot) = (from.next(), from.next() as usize);
+                let tribes = from.next() as u32;
+                let mut fighter = Fighter::new(card, (attack, health), slot, tribes, side);
+                fighter.full = from.next();
+                fighter.quest = from.next();
                 assert!(fighter.slot < SLOTS, "no such slot");
                 fighters.push(fighter);
             }
@@ -102,12 +94,7 @@ fn write(fight: &Fight, outcome: Outcome) -> Vec<i64> {
     for side in &fight.sides {
         let spoils = &side.spoils;
         out.extend([spoils.gold, spoils.offers, spoils.monsters, spoils.puffs]);
-        out.extend([
-            spoils.discount,
-            spoils.lucky,
-            side.dead.len() as i64,
-            side.summoned,
-        ]);
+        out.extend([spoils.discount, spoils.lucky, side.fallen, side.summoned]);
         let place = |who: usize| side.fighters.iter().position(|&f| f == who);
         out.push(
             spoils
@@ -194,12 +181,7 @@ pub unsafe extern "C" fn fight_run(
         if fight.luck.lost {
             return LOST;
         }
-        let found = write(&fight, outcome);
-        if found.len() > room {
-            return NO_ROOM;
-        }
-        slice::from_raw_parts_mut(out, found.len()).copy_from_slice(&found);
-        found.len() as i64
+        hand_over(&write(&fight, outcome), out, room)
     })
 }
 
@@ -235,5 +217,193 @@ pub unsafe extern "C" fn fight_odds(
         }
         slice::from_raw_parts_mut(out, 5).copy_from_slice(&found);
         5
+    })
+}
+
+/// # Safety
+/// `out` must have room for `room` numbers.
+unsafe fn hand_over(found: &[i64], out: *mut i64, room: usize) -> i64 {
+    if found.len() > room {
+        return NO_ROOM;
+    }
+    slice::from_raw_parts_mut(out, found.len()).copy_from_slice(found);
+    found.len() as i64
+}
+
+/// A new shop, before its first round. A hero of -1 is none.
+///
+/// # Safety
+/// `cards` must stay for as long as the shop. Free it with `shop_free`.
+#[no_mangle]
+pub unsafe extern "C" fn shop_new(
+    cards: *const Cards,
+    hero: i64,
+    health: i64,
+    seed: u64,
+) -> *mut Shop<'static> {
+    let cards: &'static Cards = &*cards;
+    let hero = usize::try_from(hero).ok();
+    let made = catch_unwind(|| Shop::new(cards, hero, Luck::new(Chance::Seed(seed)), health));
+    made.map_or(std::ptr::null_mut(), |shop| Box::into_raw(Box::new(shop)))
+}
+
+/// A shop as `shop_state` wrote it, or as fast_shop.py wrote one in Python.
+///
+/// # Safety
+/// `numbers` must be `length` long, and `cards` must stay for as long as the shop.
+#[no_mangle]
+pub unsafe extern "C" fn shop_load(
+    cards: *const Cards,
+    numbers: *const i64,
+    length: usize,
+    seed: u64,
+) -> *mut Shop<'static> {
+    let cards: &'static Cards = &*cards;
+    let numbers = slice::from_raw_parts(numbers, length);
+    let made = catch_unwind(|| state::read(cards, numbers, Luck::new(Chance::Seed(seed))));
+    made.map_or(std::ptr::null_mut(), |shop| Box::into_raw(Box::new(shop)))
+}
+
+/// What the player sees of each card: attack, health, cost, and whether it can be moved,
+/// makes a pair and makes a triple.
+///
+/// # Safety
+/// `shop` must come from `shop_new` or `shop_load`, and `out` must have room for `room` numbers.
+#[no_mangle]
+pub unsafe extern "C" fn shop_shown(shop: *const Shop<'static>, out: *mut i64, room: usize) -> i64 {
+    let shop = &*shop;
+    guarded(|| hand_over(&state::shown(shop), out, room))
+}
+
+/// How many choices chance has made.
+///
+/// # Safety
+/// `shop` must come from `shop_new` or `shop_load`.
+#[no_mangle]
+pub unsafe extern "C" fn shop_choices(shop: *const Shop<'static>) -> i64 {
+    (*shop).luck.count as i64
+}
+
+/// # Safety
+/// `shop` must come from `shop_new` or `shop_load` and not be used again.
+#[no_mangle]
+pub unsafe extern "C" fn shop_free(shop: *mut Shop<'static>) {
+    if !shop.is_null() {
+        drop(Box::from_raw(shop));
+    }
+}
+
+/// # Safety
+/// `shop` must come from `shop_new` or `shop_load`.
+#[no_mangle]
+pub unsafe extern "C" fn shop_next_round(shop: *mut Shop<'static>) -> i64 {
+    let shop = &mut *shop;
+    guarded(|| {
+        shop.next_round();
+        0
+    })
+}
+
+/// Do a legal move, by its number in the list of `shop_moves`.
+///
+/// # Safety
+/// `shop` must come from `shop_new` or `shop_load`.
+#[no_mangle]
+pub unsafe extern "C" fn shop_apply(shop: *mut Shop<'static>, chosen: usize) -> i64 {
+    let shop = &mut *shop;
+    guarded(|| {
+        shop.apply(shop.moves()[chosen]);
+        0
+    })
+}
+
+/// Writes every legal move as five numbers: what, which card, zone, slot, target. Cards
+/// are given by their place on the table, or -1; a pick by the number of the option.
+///
+/// # Safety
+/// `shop` must come from `shop_new` or `shop_load`, and `out` must have room for `room` numbers.
+#[no_mangle]
+pub unsafe extern "C" fn shop_moves(shop: *const Shop<'static>, out: *mut i64, room: usize) -> i64 {
+    let shop = &*shop;
+    guarded(|| {
+        let place = |id| {
+            shop.items
+                .iter()
+                .position(|i| i.id == id)
+                .map_or(-1, |at| at as i64)
+        };
+        let mut found = vec![];
+        for choice in shop.moves() {
+            let item = match choice.act {
+                Act::Pick => choice.item as i64,
+                _ => place(choice.item),
+            };
+            let (zone, slot) = (choice.zone as i64, choice.slot as i64);
+            found.extend([choice.act as i64, item, zone, slot, place(choice.target)]);
+        }
+        hand_over(&found, out, room)
+    })
+}
+
+/// # Safety
+/// `shop` must come from `shop_new` or `shop_load`, and `out` must have room for `room` numbers.
+#[no_mangle]
+pub unsafe extern "C" fn shop_state(shop: *const Shop<'static>, out: *mut i64, room: usize) -> i64 {
+    let shop = &*shop;
+    guarded(|| hand_over(&state::write(shop), out, room))
+}
+
+/// Two shops fight, and both take over what that changed. Writes the winner, the damage
+/// and the number of attacks.
+///
+/// # Safety
+/// Both must come from `shop_new` or `shop_load`, and not be the same; `out` must hold 3 numbers.
+#[no_mangle]
+pub unsafe extern "C" fn shop_brawl(
+    one: *mut Shop<'static>,
+    other: *mut Shop<'static>,
+    seed: u64,
+    out: *mut i64,
+) -> i64 {
+    if one == other {
+        return FAILED;
+    }
+    let (one, other) = (&mut *one, &mut *other);
+    guarded(|| {
+        let end = brawl(one, other, seed);
+        let winner = end.winner.map_or(-1, |winner| winner as i64);
+        hand_over(&[winner, end.damage, end.attacks], out, 3)
+    })
+}
+
+/// Random legal moves for this many rounds, against itself in other hands: only to see
+/// how fast the engine is. Returns the number of moves.
+///
+/// # Safety
+/// `cards` must come from `cards_new`.
+#[no_mangle]
+pub unsafe extern "C" fn shop_speed(cards: *const Cards, rounds: i64, seed: u64) -> i64 {
+    let cards = &*cards;
+    guarded(|| {
+        let mut luck = Luck::new(Chance::Seed(seed));
+        let new = |n: u64| Shop::new(cards, None, Luck::new(Chance::Seed(seed ^ n)), 1000);
+        let (mut one, mut other, mut count) = (new(1), new(2), 0);
+        for round in 0..rounds {
+            for shop in [&mut one, &mut other] {
+                shop.next_round();
+                for _ in 0..12 {
+                    let moves = shop.moves();
+                    if moves.is_empty() {
+                        break;
+                    }
+                    shop.apply(moves[luck.pick(moves.len())]);
+                    std::hint::black_box(state::shown(shop));
+                    count += 1;
+                }
+                shop.picks.clear();
+            }
+            brawl(&mut one, &mut other, seed ^ round as u64);
+        }
+        count
     })
 }

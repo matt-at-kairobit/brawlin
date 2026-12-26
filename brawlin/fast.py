@@ -1,4 +1,5 @@
-"""The compiled engine: the same fights as fight.py, many times faster.
+"""The compiled engine: the same fights as fight.py, many times faster. The shop is in
+fast_shop.py.
 
     engine = Engine(catalog)              # once
     end = engine.fight(ours, theirs, 1)   # an End, for this seed
@@ -15,9 +16,11 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .catalog import KEYWORDS, SUBTYPES, CardParams
+from .catalog import CARD_TYPES, KEYWORDS, SUBTYPES, CardParams
 from .evaluate import Aura, aura, support
 from .fight import Fight, Result, Side
+from .shop import Stock
+from .shop_cards import casts_again
 
 FOLDER = Path(__file__).parents[1] / "engine" / "target" / "release"
 FILE = {"win32": "brawlin_engine.dll", "darwin": "libbrawlin_engine.dylib"}
@@ -125,18 +128,24 @@ class Engine:
     def __init__(self, catalog: dict[int, CardParams], library: str | Path = LIBRARY):
         if not Path(library).exists():
             raise NotBuilt(f"no engine at {library}: run cargo build --release in engine/")
-        self._library = _open(library)
+        self.library = _open(library)
         self.templates = list(catalog)
         self._numbers = {template: n for n, template in enumerate(self.templates)}
         text = table(catalog.values()).encode()
-        self._cards = self._library.cards_new(text, len(text))
-        if not self._cards:
+        self.cards = self.library.cards_new(text, len(text))
+        if not self.cards:
             raise ValueError("the engine does not understand this catalog")
         self._room = ROOM
+        names = dict.fromkeys(card.name for card in catalog.values())
+        self.names = {name: n for n, name in enumerate(names)}
 
     def __del__(self):
-        if getattr(self, "_cards", None):
-            self._library.cards_free(self._cards)
+        if getattr(self, "cards", None):
+            self.library.cards_free(self.cards)
+
+    def number(self, card: CardParams | None) -> int:
+        """What the engine calls a card, or -1 for none."""
+        return -1 if card is None else self._numbers[card.uuid]
 
     def fight(
         self, ours: Side, theirs: Side, seed: int = 0, script: Sequence[int] | None = None
@@ -148,8 +157,8 @@ class Engine:
         chosen = None if script is None else _numbers(script)
         while True:
             out = (ctypes.c_int64 * self._room)()
-            size = self._library.fight_run(
-                self._cards, boards, len(boards), seed & MASK,
+            size = self.library.fight_run(
+                self.cards, boards, len(boards), seed & MASK,
                 chosen, len(script or ()), out, self._room,
             )  # fmt: skip
             if size != NO_ROOM:
@@ -161,8 +170,8 @@ class Engine:
 
     def odds(self, ours: Side, theirs: Side, times: int, seed: int = 0) -> Odds:
         boards, out = self._written(ours, theirs), (ctypes.c_int64 * 5)()
-        size = self._library.fight_odds(
-            self._cards, boards, len(boards), seed & MASK, times, out
+        size = self.library.fight_odds(
+            self.cards, boards, len(boards), seed & MASK, times, out
         )
         if size < 0:
             raise RuntimeError(PROBLEMS[size])
@@ -219,7 +228,7 @@ def _side_end(side: Side) -> SideEnd:
         first = side.fighters.index(first) if first in side.fighters else -1
     return SideEnd(
         spoils.gold, spoils.offers, spoils.monsters, spoils.puffs, spoils.discount,
-        spoils.lucky, len(side.dead), side.summoned, first, tuple(spoils.recruits),
+        spoils.lucky, side.fallen, side.summoned, first, tuple(spoils.recruits),
         tuple(
             Left(
                 f.attack, f.health, f.full, f.quest, f.became and f.became.uuid,
@@ -244,18 +253,24 @@ def tribes(names) -> int:
 def table(cards) -> str:
     """The catalog for `Cards::parse` in cards.rs: a line for every card."""
     cards = list(cards)
+    known = Stock({p.uuid: p for p in cards})
+    numbers = {p.uuid: n for n, p in enumerate(cards)}
+    families = {name: n for n, name in enumerate(dict.fromkeys(map(known.family, cards)))}
     drawn = {p.name for p in cards if p.type == "Character" and p.in_pool}
     lines = []
     for p in cards:
         character = p.type == "Character"
         keywords = sum(1 << n for n, name in enumerate(KEYWORDS) if name in p.keywords)
-        numbers = [
-            p.attack, p.health, p.level, p.cost, character, p.golden,
-            character and p.name in drawn, tribes(set(p.subtypes)), keywords,
+        golden = known.golden(p)
+        fields = [
+            p.attack, p.health, p.level, p.cost, CARD_TYPES.index(p.type), p.golden,
+            character and p.name in drawn, p.in_pool and not p.golden,
+            tribes(set(p.subtypes)), keywords, families[known.family(p)],
+            p.id != p.goldens_with, casts_again(p), numbers[golden.uuid] if golden else -1,
             *_bonus(aura(p.text)), *_bonus(support(p.text)),
         ]  # fmt: skip
         name = " ".join(p.name.split())
-        lines.append("\t".join([name, *(str(int(number)) for number in numbers)]))
+        lines.append("\t".join([name, *(str(int(field)) for field in fields)]))
     return "\n".join(lines)
 
 
@@ -287,4 +302,19 @@ def _open(path: str | Path) -> ctypes.CDLL:
     library.fight_run.restype = ctypes.c_int64
     library.fight_odds.argtypes = ctypes.c_void_p, numbers, size, seed, seed, numbers
     library.fight_odds.restype = ctypes.c_int64
+    shop, count = ctypes.c_void_p, ctypes.c_int64
+    library.shop_new.argtypes = ctypes.c_void_p, count, count, seed
+    library.shop_load.argtypes = ctypes.c_void_p, numbers, size, seed
+    library.shop_new.restype = library.shop_load.restype = shop
+    library.shop_free.argtypes, library.shop_free.restype = (shop,), None
+    library.shop_next_round.argtypes = library.shop_choices.argtypes = (shop,)
+    library.shop_apply.argtypes = shop, size
+    library.shop_brawl.argtypes = shop, shop, seed, numbers
+    library.shop_speed.argtypes = ctypes.c_void_p, count, seed
+    readers = library.shop_state, library.shop_shown, library.shop_moves
+    for reader in readers:
+        reader.argtypes = shop, numbers, size
+    others = library.shop_next_round, library.shop_choices, library.shop_apply
+    for function in (*readers, *others, library.shop_brawl, library.shop_speed):
+        function.restype = count
     return library

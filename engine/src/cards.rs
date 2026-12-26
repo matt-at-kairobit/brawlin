@@ -6,7 +6,7 @@ macro_rules! names {
     ($($name:ident = $text:literal),* $(,)?) => {
         /// The cards that the rules treat by name.
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        #[repr(u8)]
+        #[repr(u16)]
         pub enum Name { Other, $($name),* }
         const NAMES: &[(&str, Name)] = &[$(($text, Name::$name)),*];
     };
@@ -38,6 +38,14 @@ names! {
     TrojanDonkey = "Trojan Donkey", TweedleDee = "Tweedle Dee", TweedleDum = "Tweedle Dum",
     VainPire = "Vain-Pire", WaterWraith = "Water Wraith", WhiteStag = "The White Stag",
     Wombats = "Wombats in Disguise", WretchedMummy = "Wretched Mummy",
+    // In the shop
+    ShoulderFaeries = "Shoulder Faeries", GingerbreadKnight = "Gingerbread Knight",
+    ScionOfTheStorm = "Scion of the Storm", PrincessWight = "Princess Wight",
+    HappyLittleTree = "Happy Little Tree", LonelyPrince = "Lonely Prince",
+    FrogPrince = "Frog Prince", SleepingPrincess = "Sleeping Princess",
+    AwokenPrincess = "Awoken Princess", WizardsFamiliar = "Wizard's Familiar",
+    SpellWeaver = "Spell Weaver", CinderElla = "Cinder-Ella", Nian = "Nian, Sea Terror",
+    BlindMouse = "Blind Mouse", GoldenChicken = "Golden Chicken", TestDummy = "Test Dummy",
     // Treasures
     AncientSarcophagus = "Ancient Sarcophagus", BadMoon = "Bad Moon",
     BountyBoard = "Bounty Board", CloakOfTheAssassin = "Cloak of the Assassin",
@@ -58,16 +66,60 @@ names! {
     SummoningPortal = "Summoning Portal", SwordOfFireAndIce = "Sword of Fire and Ice",
     TellTaleQuiver = "Tell Tale Quiver", UglyGoslingHelm = "Ugly Gosling Helm",
     WandOfWeirding = "Wand of Weirding", WorldTree = "The World Tree",
+    // In the shop
+    FoolsGold = "Fool's Gold", BigBookOfSpells = "Big Book of Spells",
+    OldToad = "Staff of the Old Toad", FairyTail = "Fairy Tail",
+    EmbiggeningStone = "Embiggening Stone", MerlinsHat = "Merlin's Hat",
+    MoonsongHorn = "Moonsong Horn", SpinningWheel = "Spinning Wheel",
+    PiggieBank = "Piggie Bank", RingOfRegeneration = "Ring of Regeneration",
+    GlovesOfThieving = "Gloves of Thieving", HolyGrail = "The Holy Grail",
+    SecretStash = "Secret Stash", KrampusSleigh = "Krampus' Sleigh",
+    LockedChest = "Locked Chest", PandorasBox = "Pandora's Box", SkyCastle = "Sky Castle",
+    MagicRunes = "Magic Runes", TreasureMap = "Treasure Map", FancyPants = "Fancy Pants",
+    DarkContract = "Dark Contract", HandOfMidas = "Hand of Midas",
+    SkippingStone = "Skip's Skipping Stone", CrystalBall = "Crystal Ball",
+    BoilingBeaker = "Boiling Beaker",
     // Spells
     Earthquake = "Earthquake", FallingStars = "Falling Stars", Fireball = "Fireball",
     Fog = "Fog", HermesBeans = "Hermes' Magic Beans", LightningBolt = "Lightning Bolt",
     Pigomorph = "Pigomorph", PoisonApple = "Poison Apple", Shrivel = "Shrivel",
     Smite = "Smite", ToilAndTrouble = "Toil and Trouble",
+    // In the shop
+    SugarAndSpice = "Sugar and Spice", WitchsBrew = "Witch's Brew",
+    BeautysInfluence = "Beauty's Influence", ExpoNaturalGrowth = "Expo-Natural Growth",
+    JekyllsConcoction = "Jekyll's Concoction", BurningPalm = "Burning Palm",
+    Stoneskin = "Stoneskin", Fierceify = "Fierceify", Gigantify = "Gigantify",
+    MagicResearch = "Magic Research", LunasGrace = "Luna's Grace",
+    PotionOfHeroism = "Potion of Heroism", BlazeOfGlory = "Blaze of Glory",
+    QueensGrace = "Queen's Grace", WizardsTest = "Wizard's Test",
+    ShardOfTheIceQueen = "Shard of the Ice Queen", EvilTwin = "Evil Twin",
+    Mixawizzle = "Mixawizzle", TrueLovesKiss = "True Love's Kiss",
+    FeedTheKraken = "Feed the Kraken", TheEnd = "The End", CrocBait = "Croc Bait",
+    Knighthood = "Knighthood", ForbiddenFruit = "Forbidden Fruit", LuckyCoin = "Lucky Coin",
+    SpinningGold = "Spinning Gold", HealingPotion = "Healing Potion",
+    TurkishDelight = "Turkish Delight", WishUponAStar = "Wish Upon a Star",
+    FreeRoll = "Free Roll", RollTheDice = "Roll the Dice", ShrinkDrink = "Shrink Drink",
+    CandyCannon = "Candy Cannon", BlessingOfAthena = "Blessing of Athena",
+    Valkyries = "Ride of the Valkyries", GingerbreadParty = "Gingerbread Party",
+    MasqueradeBall = "Masquerade Ball", DrinkMePotion = "Drink Me Potion",
+    GeniesWish = "Genie's Wish", AllADream = "It Was All a Dream", HiHo = "Hi Ho!",
+    Kidnap = "Kidnap", RecklessWager = "Reckless Wager", ForGlory = "For Glory!",
     // Heroes
     Beauty = "Beauty", CelestialTiger = "Celestial Tiger", Charon = "Charon",
     FallenAngel = "Fallen Angel", Fates = "The Fates", Geppetto = "Geppetto",
     JacksGiant = "Jack's Giant", Muerte = "Muerte", Pup = "Pup the Magic Dragon",
     SadDracula = "Sad Dracula", TrophyHunter = "Trophy Hunter",
+    // In the shop
+    PiedPiper = "Pied Piper", Loki = "Loki", PotionMaster = "Potion Master",
+    Sphinx = "The Sphinx", PeterPants = "Peter Pants", Goldilocks = "Goldilocks",
+    PhoenixAngel = "Phoenix Angel", Mask = "Mask", Grandmother = "Grandmother",
+    BigBadWolf = "Big Bad Wolf", PansShadow = "Pan's Shadow", Xelhua = "Xelhua",
+    Skip = "Skip, the Time Skipper", Gwen = "Gwen", Rumplestiltskin = "Rumplestiltskin",
+    HeadlessHorseman = "The Headless Horseman", Puffy = "Puffy",
+    CursedKing = "The Cursed King", Sharebear = "Sharebear", Iggy = "Iggy",
+    Zippee = "Zippee the Zombee", MorganLeFay = "Morgan le Fay", KingMidas = "King Midas",
+    WonderWaddle = "Wonder Waddle", HoardDragon = "Hoard Dragon",
+    SirGalahad = "Sir Galahad", Merlin = "Merlin", Mihri = "Mihri, King Lion",
 }
 
 pub const NAME_COUNT: usize = NAMES.len() + 1;
@@ -76,6 +128,7 @@ pub const NAME_COUNT: usize = NAMES.len() + 1;
 pub mod tribe {
     pub const ANIMAL: u32 = 1;
     pub const MONSTER: u32 = 1 << 1;
+    pub const MAGE: u32 = 1 << 2;
     pub const DWARF: u32 = 1 << 5;
     pub const TREANT: u32 = 1 << 6;
     pub const ROYAL: u32 = 1 << 10;
@@ -106,8 +159,26 @@ impl Aura {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Character,
+    Spell,
+    Treasure,
+    Hero,
+    Quest,
+}
+
+const KINDS: [Kind; 5] = [
+    Kind::Character,
+    Kind::Spell,
+    Kind::Treasure,
+    Kind::Hero,
+    Kind::Quest,
+];
+
 #[derive(Clone, Debug)]
 pub struct Card {
+    pub kind: Kind,
     pub name: Name,
     pub same: usize, // the same number for every card with this name
     pub attack: i64,
@@ -120,14 +191,66 @@ pub struct Card {
     pub puff: bool,
     pub aura: Option<Aura>,
     pub support: Option<Aura>,
+    /// Characters that merge with each other share this.
+    pub family: usize,
+    /// It merges with cards by another name, and the upgraded one is of its own kind.
+    pub guest: bool,
+    /// Another spell can be cast after this one.
+    pub again: bool,
+    /// What a character upgrades to.
+    pub upgrade: Option<usize>,
+}
+
+impl Card {
+    /// How many times an ability counts.
+    pub fn copies(&self) -> i64 {
+        1 + self.golden as i64
+    }
+
+    pub fn is_quest(&self) -> bool {
+        self.keywords & keyword::QUEST != 0
+    }
+
+    /// How much is left to do for a quest, at the start.
+    pub fn quest(&self) -> i64 {
+        match self.name {
+            Name::CinderElla | Name::Nutcracker => 4,
+            Name::BravePrincess => 3,
+            Name::PrincessWight => 7,
+            Name::Lancelot => 1,
+            Name::Hercules => 100,
+            _ => 0,
+        }
+    }
+
+    pub fn gives_xp(&self) -> bool {
+        matches!(
+            self.name,
+            Name::TurkishDelight | Name::WishUponAStar | Name::TheEnd
+        )
+    }
+
+    /// What a character makes of a bonus.
+    pub fn doubled(&self, attack: i64, health: i64) -> (i64, i64) {
+        let copies = self.copies();
+        match self.name {
+            Name::Dubly | Name::Triply => (attack * (1 + copies), health * (1 + copies)),
+            Name::BurnBeard => (attack, health + attack * copies),
+            _ => (attack, health),
+        }
+    }
 }
 
 pub struct Cards {
     pub all: Vec<Card>,
     /// Characters by name that are not golden: some summoned ones exist in several sizes.
     plain: Vec<Vec<usize>>,
+    goldens: Vec<Vec<usize>>,
     /// What chance can bring, plain and golden.
     pub pool: [Vec<usize>; 2],
+    /// What a shop can offer, by kind.
+    pub stock: [Vec<usize>; KINDS.len()],
+    bare: [usize; NAME_COUNT],
     named: [usize; NAME_COUNT], // `same` of the names above
 }
 
@@ -140,7 +263,10 @@ impl Cards {
         let mut cards = Cards {
             all: vec![],
             plain: vec![],
+            goldens: vec![],
             pool: [vec![], vec![]],
+            stock: Default::default(),
+            bare: [NOWHERE; NAME_COUNT],
             named: [NOWHERE; NAME_COUNT],
         };
         for (index, line) in text.lines().enumerate() {
@@ -150,7 +276,7 @@ impl Cards {
                 .map(|field| field.parse::<i64>())
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| format!("line {}: {error}", index + 1))?;
-            let [attack, health, level, cost, character, golden, drawn, tribes, keywords, ref bonuses @ ..] =
+            let [attack, health, level, cost, kind, golden, drawn, offered, tribes, keywords, family, guest, again, upgrade, ref bonuses @ ..] =
                 numbers[..]
             else {
                 return Err(format!("line {}: too few fields", index + 1));
@@ -170,6 +296,7 @@ impl Cards {
                     health: found[2],
                 })
             };
+            let kind = *KINDS.get(kind as usize).ok_or("an unknown kind of card")?;
             let name = NAMES
                 .iter()
                 .find(|(known, _)| *known == text)
@@ -178,17 +305,30 @@ impl Cards {
             let number = *same.entry(text).or_insert(next);
             if number == cards.plain.len() {
                 cards.plain.push(vec![]);
+                cards.goldens.push(vec![]);
             }
             if name != Name::Other {
                 cards.named[name as usize] = number;
             }
-            if character != 0 && golden == 0 {
-                cards.plain[number].push(index);
+            if kind == Kind::Character {
+                let found = if golden == 0 {
+                    &mut cards.plain
+                } else {
+                    &mut cards.goldens
+                };
+                found[number].push(index);
+            }
+            if name != Name::Other && golden == 0 && cards.bare[name as usize] == NOWHERE {
+                cards.bare[name as usize] = index;
+            }
+            if offered != 0 {
+                cards.stock[kind as usize].push(index);
             }
             if drawn != 0 {
                 cards.pool[(golden != 0) as usize].push(index);
             }
             cards.all.push(Card {
+                kind,
                 name,
                 same: number,
                 attack,
@@ -201,6 +341,10 @@ impl Cards {
                 puff: text.ends_with("Puff Puff"),
                 aura: aura(&bonuses[..3]),
                 support: aura(&bonuses[3..]),
+                family: family as usize,
+                guest: guest != 0,
+                again: again != 0,
+                upgrade: (upgrade >= 0).then_some(upgrade as usize),
             });
         }
         Ok(cards)
@@ -214,6 +358,19 @@ impl Cards {
             .iter()
             .find(|&&card| wanted(&self.all[card]));
         *found.unwrap_or_else(|| panic!("no {name:?} like that"))
+    }
+
+    /// Any card by its name, not upgraded.
+    pub fn bare(&self, name: Name) -> usize {
+        let found = self.bare[name as usize];
+        assert!(found != NOWHERE, "no card called {name:?}");
+        found
+    }
+
+    /// The character by this name, upgraded or not.
+    pub fn character(&self, name: Name, golden: bool) -> usize {
+        let known = if golden { &self.goldens } else { &self.plain };
+        known[self.named[name as usize]][0]
     }
 
     /// The same character, but not golden. Triply is always golden.

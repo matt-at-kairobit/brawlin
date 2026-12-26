@@ -85,7 +85,7 @@ critic on games it has not seen, above all in rounds 8 to 14.
 ## Order of work
 
 1. Run the benchmark on the computer with the GPUs. Done.
-2. Build the [compiled engine](fast-engine.md): fights first (done), then the shop, then
+2. Build the [compiled engine](fast-engine.md): fights (done), the shop (done), then
    whole games.
 3. Train the value network on games of the trained player, and compare it with the critic.
 4. Teach the transformer to copy the trained player, so that it does not start from nothing.

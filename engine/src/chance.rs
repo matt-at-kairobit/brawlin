@@ -1,12 +1,14 @@
 //! What chance decides. fast.py has the same generator, so that both engines can play
 //! the same fight with the same luck.
 
+#[derive(Clone)]
 pub enum Chance<'a> {
     Seed(u64),
     /// The choices of a fight that has been played: which option each time.
     Script(&'a [i64]),
 }
 
+#[derive(Clone)]
 pub struct Luck<'a> {
     chance: Chance<'a>,
     /// How many choices there were.

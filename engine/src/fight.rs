@@ -4,7 +4,7 @@
 //! board stays in the list, as the dead can still matter.
 
 use crate::cards::{keyword, tribe, Card, Cards, Name, NAME_COUNT};
-use crate::chance::Luck;
+use crate::chance::{Chance, Luck};
 
 pub const SLOTS: usize = 7;
 pub const FRONT_ROW: usize = 4;
@@ -112,6 +112,8 @@ pub struct Side {
     /// Those we started with.
     pub fighters: Vec<usize>,
     pub dead: Vec<usize>,
+    /// How many died, also those who came back.
+    pub fallen: i64,
     pub spoils: Spoils,
     pub summoned: i64,
     /// Where and who attacked last.
@@ -168,6 +170,7 @@ impl Side {
             board: [NOBODY; SLOTS],
             fighters: vec![],
             dead: vec![],
+            fallen: 0,
             spoils: Spoils::default(),
             summoned: 0,
             last: (-1, NOBODY),
@@ -255,6 +258,30 @@ pub struct Fight<'a> {
     attacks: i64,
 }
 
+impl Fighter {
+    /// As it starts a fight.
+    pub fn new(card: usize, stats: (i64, i64), slot: usize, tribes: u32, side: usize) -> Self {
+        Fighter {
+            card,
+            attack: stats.0,
+            health: stats.1,
+            slot,
+            tribes,
+            side,
+            bonus: (0, 0),
+            dead: false,
+            starter: true,
+            full: stats.1,
+            quest: 0,
+            became: None,
+            reborn: false,
+            broken: false,
+            gained: (0, 0),
+            root: NOBODY,
+        }
+    }
+}
+
 impl<'a> Fight<'a> {
     /// The fighters say which side they are on.
     pub fn new(
@@ -296,6 +323,28 @@ impl<'a> Fight<'a> {
         fight
     }
 
+    /// A side outside a fight, to see what bonuses its characters have. There may be
+    /// others that are not on the board, with a slot beyond it.
+    pub fn still(cards: &'a Cards, side: Side, mut all: Vec<Fighter>) -> Self {
+        let mut sides = [side, Side::new(cards, 0, None, &[], vec![], vec![])];
+        for (who, fighter) in all.iter_mut().enumerate() {
+            fighter.tribes |= sides[0].everyone;
+            if fighter.slot < SLOTS {
+                sides[0].board[fighter.slot] = who;
+                sides[0].fighters.push(who);
+            }
+        }
+        let luck = Luck::new(Chance::Seed(0));
+        Fight {
+            cards,
+            sides,
+            all,
+            luck,
+            active: 0,
+            attacks: 0,
+        }
+    }
+
     pub fn card(&self, f: usize) -> &'a Card {
         &self.cards.all[self.all[f].card]
     }
@@ -306,7 +355,7 @@ impl<'a> Fight<'a> {
 
     /// How many times an ability counts.
     pub fn copies(&self, f: usize) -> i64 {
-        1 + self.card(f).golden as i64
+        self.card(f).copies()
     }
 
     pub fn has(&self, f: usize, keyword: u32) -> bool {
@@ -501,6 +550,7 @@ impl<'a> Fight<'a> {
                 let side = &mut self.sides[fighter.side];
                 side.board[fighter.slot] = NOBODY;
                 side.dead.push(f);
+                side.fallen += 1;
             }
             self.refresh();
             if let (true, Some((attacker, target))) = (first, slain) {
@@ -611,24 +661,13 @@ impl<'a> Fight<'a> {
         starter: bool,
     ) {
         let known = &self.cards.all[card];
-        let (attack, health) = stats.unwrap_or((known.attack, known.health));
-        self.all.push(Fighter {
-            card,
-            attack,
-            health,
-            slot,
-            tribes: known.tribes | self.sides[side].everyone,
-            side,
-            bonus: (0, 0),
-            dead: false,
+        let stats = stats.unwrap_or((known.attack, known.health));
+        let tribes = known.tribes | self.sides[side].everyone;
+        let new = Fighter {
             starter,
-            full: health,
-            quest: 0,
-            became: None,
-            reborn: false,
-            broken: false,
-            gained: (0, 0),
             root,
-        });
+            ..Fighter::new(card, stats, slot, tribes, side)
+        };
+        self.all.push(new);
     }
 }
