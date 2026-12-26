@@ -455,7 +455,7 @@ class LearnedPolicy(ShopPolicy):
         view = self.encoder.view(state, found)
         batch = Batch([view], len(self.model.names))
         chances = softmax(self.model.network.scores(batch), batch)
-        best = found[self._row(view, chances)]
+        best = found[self._decide(state, found, view, chances)]
         if best.kind == "end turn":
             self._ending = True
             return self._end(state, moves)
@@ -485,6 +485,11 @@ class LearnedPolicy(ShopPolicy):
         """Everyone to their place, and then the fight."""
         ending = next(move for move in moves if move.kind == "end turn")
         return self._arrange(state, moves) or ending
+
+    def _decide(
+        self, state: GameState, found: list[Option], view: View, chances: np.ndarray
+    ) -> int:
+        return self._row(view, chances)
 
     def _row(self, view: View, chances: np.ndarray) -> int:
         return favourite(view, chances)

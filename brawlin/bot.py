@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import random
+from concurrent.futures import ThreadPoolExecutor
 from time import perf_counter, sleep
 
 from . import protocol
@@ -20,6 +21,7 @@ ANSWER_TIMEOUT = 3.0  # must be well over transport.PING_INTERVAL
 PHASE_TIMEOUT = 180.0  # longest wait for a fight to finish
 GAME_TIMEOUT = 3600.0  # no game takes this long
 REJOIN_DELAYS = (2.0, 10.0, 30.0)  # one try after each, for the whole game
+LISTEN = 0.1  # how often to look after the connection while thinking
 MOVES_PER_TURN = 25  # locking and repositioning are free, so turns need an end
 
 
@@ -93,6 +95,8 @@ class RandomBot:
             self._record("turn start")
         self._check_practice()
         move = self.choose()
+        if move is None:
+            return
         self._moves_this_turn += 1
         if move.kind == "end turn":
             self._record("turn end")
@@ -123,7 +127,8 @@ class RandomBot:
                 self.state = GameState()  # the server sends everything again
                 return
 
-    def choose(self) -> Move:
+    def choose(self) -> Move | None:
+        """None if things changed too much meanwhile to make any move."""
         moves = legal_moves(self.state, self.catalog)
         if not moves:
             raise Stuck("no legal move")
@@ -264,4 +269,43 @@ class TrainedBot(ShopBot):
         return super()._pick(moves)
 
 
-BOTS = {bot.strategy: bot for bot in (ShopBot, RoyalsBot, TrainedBot, RandomBot)}
+class AheadBot(TrainedBot):
+    """The trained player, but it tries its best ideas in the engine first."""
+
+    strategy = "ahead"
+    files = ("ahead.py", "judge.npz", "learned.py", "rivals.json.gz", "trained.npz")
+
+    @classmethod
+    def prepare(cls) -> None:
+        from .ahead import RIVALS, judge
+
+        super().prepare()
+        judge()
+        RIVALS.stat()
+
+    def _policy(self) -> ShopPolicy:
+        from .ahead import LookAhead
+
+        return LookAhead(self.catalog, self.rng)
+
+    def _pick(self, moves: list[Move]) -> Move | None:
+        """It thinks for seconds, and the connection needs care more often than that."""
+        messages = []
+        try:
+            with ThreadPoolExecutor(1) as pool:
+                thought = pool.submit(super()._pick, moves)
+                while not thought.done():
+                    messages += self.game.poll(LISTEN)
+        finally:
+            for message in messages:  # not before: it was thinking about this state
+                self.state.apply(message)
+                self._applied += 1
+        move = thought.result()
+        if messages and move not in legal_moves(self.state, self.catalog):
+            return None
+        return move
+
+
+BOTS = {
+    bot.strategy: bot for bot in (ShopBot, RoyalsBot, TrainedBot, AheadBot, RandomBot)
+}

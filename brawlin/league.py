@@ -40,6 +40,7 @@ MIDDLE = 1500  # the average rating
 SCALE = 400  # as in chess: this far ahead is 10 to 1
 STEPS = 200
 CLOSE = 1e-5
+AHEAD = ("ahead.py", "judge.npz", "learned.py", "rivals.json.gz", "trained.npz")
 # What decides how a game goes, besides the players.
 ENGINE = (
     "abilities.py", "fight.py", "game.py", "moves.py", "shop.py", "shop_cards.py",
@@ -69,14 +70,21 @@ def _trained(cards, rng: random.Random) -> Player:
     return LearnedPolicy(cards, rng, shipped(TRAINED))
 
 
+def _ahead(cards, rng: random.Random) -> Player:
+    from .ahead import LookAhead
+
+    return LookAhead(cards, rng)
+
+
 PLAYERS = {
     "shop": ShopPolicy, "royals": RoyalsPolicy, "learned": _learned,
-    "trained": _trained, "random": Chance,
+    "trained": _trained, "ahead": _ahead, "random": Chance,
 }  # fmt: skip
 FILES = {
     "royals": ("royals.py",),
     "learned": ("learned.py", "imitation.npz"),
     "trained": ("learned.py", "trained.npz"),
+    "ahead": AHEAD,
 }
 WEIGHTED = ("shop", "royals")  # those that use the weights in habits.json
 

@@ -23,7 +23,7 @@ Ctrl+C leaves the current game and stops. The computer must stay awake.
 
 ## Versions
 
-Every log starts with the strategy (`shop`, `royals`, `trained` or `random`) and a
+Every log starts with the strategy (`shop`, `royals`, `trained`, `ahead` or `random`) and a
 fingerprint of the files
 that decide moves, including the weights. Changing one of them starts a new version in
 the statistics, even if only a comment changed. `--label` adds a name for people. The

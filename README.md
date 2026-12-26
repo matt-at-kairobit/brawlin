@@ -70,7 +70,8 @@ python -m brawlin play
 "remember me" does. The password is not saved. Keep the token file private: it works
 like a password. `play` plays one Practice game on the community server, with moves at
 least three seconds apart; `--strategy` picks `shop` (the default), `royals`,
-`trained` (needs numpy) or `random`. The operator allows Practice mode only: see
+`trained` or `ahead` (both need numpy) or `random`. The operator allows Practice mode
+only: see
 [docs/login.md](docs/login.md#permission-and-limits) for the terms.
 
 If the connection drops, the bot rejoins the same game, at most three times. It leaves

@@ -11,7 +11,7 @@ python -m brawlin league
 commands add games to `data/league.jsonl`, the last one only shows the ranking.
 
 A bot is `shop`, `royals`, `learned` ([learning.md](learning.md)), `trained`
-([training.md](training.md)), both of which need numpy, `random`
+([training.md](training.md)) or `ahead` ([ahead.md](ahead.md)), which all need numpy, `random`
 (any legal move, as a baseline), or `shop` and `royals` with other weights than those in [`habits.json`](../brawlin/habits.json).
 
 With half of the processor cores (`--workers`) this gives about 100 games a minute on
