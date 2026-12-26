@@ -41,6 +41,23 @@ impl<'a> Luck<'a> {
             },
         }
     }
+
+    /// Some of these, each at most once.
+    pub fn sample(&mut self, mut options: Vec<usize>, count: usize) -> Vec<usize> {
+        let count = count.min(options.len());
+        (0..count)
+            .map(|_| options.remove(self.pick(options.len())))
+            .collect()
+    }
+
+    /// For someone who gets luck of their own.
+    pub fn seed(&mut self) -> u64 {
+        let Chance::Seed(state) = &mut self.chance else {
+            panic!("a script has no seeds");
+        };
+        self.count += 1;
+        next(state)
+    }
 }
 
 /// SplitMix64.

@@ -17,7 +17,7 @@ from typing import Protocol
 
 from .abilities import covered
 from .catalog import CardParams
-from .fight import Cards, Fight, Result, unknown
+from .fight import Cards, Fight, Result, Side, unknown
 from .moves import Move, legal_moves
 from .shop import Shop, Stock
 from .shop_cards import NOT_HANDLED
@@ -53,6 +53,8 @@ class Fought:
 
 
 class Game:
+    shop = Shop
+
     def __init__(
         self,
         stock: Stock,
@@ -68,7 +70,7 @@ class Game:
         self.rng = rng or random.Random()
         heroes = heroes or self.rng.sample(playable(stock), len(players))
         self.seats = [
-            Seat(Shop(stock, hero, self._chance(), f"player-{n}", hero.health), player)
+            Seat(self.shop(stock, hero, self._chance(), f"player-{n}", hero.health), player)
             for n, (hero, player) in enumerate(zip(heroes, players, strict=True), 1)
         ]
         self.order = self.rng.sample(self.seats, len(self.seats))
@@ -132,13 +134,16 @@ class Game:
     def fight(self, one: Seat, other: Seat) -> None:
         """Only the first can be knocked out, or both: a ghost comes second."""
         sides = one.shop.side(), other.shop.side()
-        result = Fight(self.cards, *sides, self.rng).run()
+        result = self.brawl(*sides)
         self.fights.append(Fought(self.round, (one, other), result, not other.alive))
         for index, seat in enumerate((one, other)):
             seat.met[(other, one)[index]] = self.round
             if seat.alive:
                 won = None if result.winner is None else result.winner == index
                 seat.shop.fought(sides[index], sides[1 - index], won, result.damage)
+
+    def brawl(self, ours: Side, theirs: Side) -> Result:
+        return Fight(self.cards, ours, theirs, self.rng).run()
 
     def pairs(self) -> list[tuple[Seat, Seat]]:
         """Who fights whom this round.

@@ -5,6 +5,7 @@ pub mod abilities;
 pub mod cards;
 pub mod chance;
 pub mod fight;
+pub mod game;
 pub mod shop;
 mod shop_cards;
 mod state;
@@ -12,6 +13,7 @@ mod state;
 use cards::Cards;
 use chance::{Chance, Luck};
 use fight::{Fight, Fighter, InHand, Outcome, Side, SLOTS};
+use game::Game;
 use shop::{brawl, Act, Shop};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
@@ -370,7 +372,7 @@ pub unsafe extern "C" fn shop_brawl(
     }
     let (one, other) = (&mut *one, &mut *other);
     guarded(|| {
-        let end = brawl(one, other, seed);
+        let end = brawl(one, other, seed, false);
         let winner = end.winner.map_or(-1, |winner| winner as i64);
         hand_over(&[winner, end.damage, end.attacks], out, 3)
     })
@@ -402,8 +404,108 @@ pub unsafe extern "C" fn shop_speed(cards: *const Cards, rounds: i64, seed: u64)
                 }
                 shop.picks.clear();
             }
-            brawl(&mut one, &mut other, seed ^ round as u64);
+            brawl(&mut one, &mut other, seed ^ round as u64, false);
         }
         count
+    })
+}
+
+/// A new game, up to the first move. Without heroes, chance picks them.
+///
+/// # Safety
+/// `heroes` must be `count` long, and `cards` must stay for as long as the game. Free it
+/// with `game_free`.
+#[no_mangle]
+pub unsafe extern "C" fn game_new(
+    cards: *const Cards,
+    heroes: *const i64,
+    count: usize,
+    players: usize,
+    seed: u64,
+) -> *mut Game<'static> {
+    let cards: &'static Cards = &*cards;
+    let heroes = slice::from_raw_parts(heroes, count);
+    let made = catch_unwind(|| {
+        let heroes: Vec<usize> = heroes.iter().map(|&hero| hero as usize).collect();
+        Game::new(cards, &heroes, players, seed)
+    });
+    made.map_or(std::ptr::null_mut(), |game| Box::into_raw(Box::new(game)))
+}
+
+/// The same game from here on, with other chances.
+///
+/// # Safety
+/// `game` must come from `game_new` or `game_copy`. Free the copy too.
+#[no_mangle]
+pub unsafe extern "C" fn game_copy(game: *const Game<'static>, seed: u64) -> *mut Game<'static> {
+    let game = &*game;
+    let made = catch_unwind(AssertUnwindSafe(|| game.copy(seed)));
+    made.map_or(std::ptr::null_mut(), |game| Box::into_raw(Box::new(game)))
+}
+
+/// # Safety
+/// `game` must come from `game_new` or `game_copy` and not be used again, nor its shops.
+#[no_mangle]
+pub unsafe extern "C" fn game_free(game: *mut Game<'static>) {
+    if !game.is_null() {
+        drop(Box::from_raw(game));
+    }
+}
+
+/// The shop of one player, or null. It belongs to the game: only look at it.
+///
+/// # Safety
+/// `game` must come from `game_new` or `game_copy`.
+#[no_mangle]
+pub unsafe extern "C" fn game_shop(
+    game: *const Game<'static>,
+    seat: usize,
+) -> *const Shop<'static> {
+    let game = &*game;
+    game.seats
+        .get(seat)
+        .map_or(std::ptr::null(), |seat| &seat.shop)
+}
+
+/// # Safety
+/// `game` must come from `game_new` or `game_copy`.
+#[no_mangle]
+pub unsafe extern "C" fn game_apply(game: *mut Game<'static>, seat: usize, chosen: usize) -> i64 {
+    let game = &mut *game;
+    guarded(|| {
+        game.apply(seat, chosen);
+        0
+    })
+}
+
+/// # Safety
+/// `game` must come from `game_new` or `game_copy`, and `out` must have room for `room`
+/// numbers.
+#[no_mangle]
+pub unsafe extern "C" fn game_state(game: *const Game<'static>, out: *mut i64, room: usize) -> i64 {
+    let game = &*game;
+    guarded(|| hand_over(&game.write(), out, room))
+}
+
+/// Moves for whoever is first of those who have to move, one after the other. Returns
+/// how many were used before the game was over.
+///
+/// # Safety
+/// `game` must come from `game_new` or `game_copy`, and `chosen` must be `count` long.
+#[no_mangle]
+pub unsafe extern "C" fn game_replay(
+    game: *mut Game<'static>,
+    chosen: *const i64,
+    count: usize,
+) -> i64 {
+    let (game, chosen) = (&mut *game, slice::from_raw_parts(chosen, count));
+    guarded(|| {
+        for (used, &choice) in chosen.iter().enumerate() {
+            let Some(seat) = game.waiting().next() else {
+                return used as i64;
+            };
+            game.apply(seat, choice as usize);
+        }
+        count as i64
     })
 }

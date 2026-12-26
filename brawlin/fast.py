@@ -1,5 +1,5 @@
 """The compiled engine: the same fights as fight.py, many times faster. The shop is in
-fast_shop.py.
+fast_shop.py, whole games are in fast_game.py.
 
     engine = Engine(catalog)              # once
     end = engine.fight(ours, theirs, 1)   # an End, for this seed
@@ -19,6 +19,7 @@ from pathlib import Path
 from .catalog import CARD_TYPES, KEYWORDS, SUBTYPES, CardParams
 from .evaluate import Aura, aura, support
 from .fight import Fight, Result, Side
+from .game import playable
 from .shop import Stock
 from .shop_cards import casts_again
 
@@ -111,6 +112,18 @@ class Luck:
         z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK
         z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK
         return ((z ^ (z >> 31)) * options) >> 64
+
+    def sample(self, options: Sequence, count: int) -> list:
+        """Some of these, each at most once."""
+        options = list(options)
+        count = min(count, len(options))
+        return [options.pop(self.pick(len(options))) for _ in range(count)]
+
+    def shuffle(self, options: list) -> None:
+        options[:] = self.sample(options, len(options))
+
+    def getrandbits(self, bits: int) -> int:
+        return self.pick(1 << bits)
 
 
 class SameLuck(Fight):
@@ -256,6 +269,7 @@ def table(cards) -> str:
     known = Stock({p.uuid: p for p in cards})
     numbers = {p.uuid: n for n, p in enumerate(cards)}
     families = {name: n for n, name in enumerate(dict.fromkeys(map(known.family, cards)))}
+    heroes = {p.uuid for p in playable(known)}
     drawn = {p.name for p in cards if p.type == "Character" and p.in_pool}
     lines = []
     for p in cards:
@@ -267,6 +281,7 @@ def table(cards) -> str:
             character and p.name in drawn, p.in_pool and not p.golden,
             tribes(set(p.subtypes)), keywords, families[known.family(p)],
             p.id != p.goldens_with, casts_again(p), numbers[golden.uuid] if golden else -1,
+            p.uuid in heroes,
             *_bonus(aura(p.text)), *_bonus(support(p.text)),
         ]  # fmt: skip
         name = " ".join(p.name.split())
@@ -314,6 +329,16 @@ def _open(path: str | Path) -> ctypes.CDLL:
     readers = library.shop_state, library.shop_shown, library.shop_moves
     for reader in readers:
         reader.argtypes = shop, numbers, size
+    game = ctypes.c_void_p
+    library.game_new.argtypes = ctypes.c_void_p, numbers, size, size, seed
+    library.game_copy.argtypes, library.game_shop.argtypes = (game, seed), (game, size)
+    for maker in (library.game_new, library.game_copy, library.game_shop):
+        maker.restype = ctypes.c_void_p
+    library.game_free.argtypes, library.game_free.restype = (game,), None
+    library.game_apply.argtypes = game, size, size
+    library.game_state.argtypes = library.game_replay.argtypes = game, numbers, size
+    for function in (library.game_apply, library.game_state, library.game_replay):
+        function.restype = count
     others = library.shop_next_round, library.shop_choices, library.shop_apply
     for function in (*readers, *others, library.shop_brawl, library.shop_speed):
         function.restype = count

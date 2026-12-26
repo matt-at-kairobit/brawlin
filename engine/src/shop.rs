@@ -241,13 +241,6 @@ impl<'a> Shop<'a> {
         options[self.luck.pick(options.len())]
     }
 
-    fn sample(&mut self, mut options: Vec<usize>, count: usize) -> Vec<usize> {
-        let count = count.min(options.len());
-        (0..count)
-            .map(|_| options.remove(self.luck.pick(options.len())))
-            .collect()
-    }
-
     /// What turns up in a slot of the shop.
     pub fn offer(&mut self, kind: Kind, slot: usize) -> Option<usize> {
         let cards = self.cards;
@@ -306,7 +299,7 @@ impl<'a> Shop<'a> {
             .collect();
         let mut options = self.of_level(Kind::Treasure, level);
         options.retain(|&card| !held.contains(&self.cards.all[card].same));
-        self.sample(options, TREASURE_CHOICES)
+        self.luck.sample(options, TREASURE_CHOICES)
     }
 
     // Looking around
@@ -801,7 +794,7 @@ impl<'a> Shop<'a> {
     pub fn find_hero(&mut self) {
         let mut others = self.cards.stock[Kind::Hero as usize].clone();
         others.retain(|&hero| Some(hero) != self.hero);
-        let options = self.sample(others, HERO_CHOICES);
+        let options = self.luck.sample(others, HERO_CHOICES);
         self.picks.push(Pick {
             options,
             skip_gold: 0,
@@ -1010,8 +1003,14 @@ pub fn sum(a: (i64, i64), b: (i64, i64)) -> (i64, i64) {
     (a.0 + b.0, a.1 + b.1)
 }
 
-/// Both sides fight, and both shops take over what that changed.
-pub fn brawl<'a>(one: &mut Shop<'a>, other: &mut Shop<'a>, seed: u64) -> crate::fight::Outcome {
+/// Both sides fight, and both shops take over what that changed. A ghost is the board of
+/// someone who is out, and does not change.
+pub fn brawl<'a>(
+    one: &mut Shop<'a>,
+    other: &mut Shop<'a>,
+    seed: u64,
+    ghost: bool,
+) -> crate::fight::Outcome {
     let (ours, mut fighters) = one.side(0);
     let (theirs, more) = other.side(1);
     fighters.extend(more);
@@ -1024,7 +1023,9 @@ pub fn brawl<'a>(one: &mut Shop<'a>, other: &mut Shop<'a>, seed: u64) -> crate::
     );
     let outcome = fight.run();
     for (side, shop) in [one, other].into_iter().enumerate() {
-        shop.fought(&fight, side, outcome);
+        if side == 0 || !ghost {
+            shop.fought(&fight, side, outcome);
+        }
     }
     outcome
 }

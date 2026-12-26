@@ -60,8 +60,18 @@ class FastShop:
         if not self._shop:
             raise RuntimeError(PROBLEMS[-1])
 
+    @classmethod
+    def of(cls, engine: Engine, game, seat: int) -> "FastShop":
+        """That of a player in a FastGame, only to look at."""
+        shop = cls.__new__(cls)
+        shop.engine, shop._library, shop._game = engine, engine.library, game
+        shop._shop = engine.library.game_shop(game.pointer, seat)
+        if not shop._shop:
+            raise IndexError("no such player")
+        return shop
+
     def __del__(self):
-        if getattr(self, "_shop", None):
+        if getattr(self, "_shop", None) and not hasattr(self, "_game"):
             self._library.shop_free(self._shop)
 
     @property
@@ -74,10 +84,12 @@ class FastShop:
         return self._library.shop_choices(self._shop)
 
     def next_round(self) -> None:
-        _checked(self._library.shop_next_round(self._shop))
+        self._own()
+        checked(self._library.shop_next_round(self._shop))
 
     def apply(self, move: int) -> None:
-        _checked(self._library.shop_apply(self._shop, move))
+        self._own()
+        checked(self._library.shop_apply(self._shop, move))
 
     def state(self) -> list[int]:
         """All that lasts, as `write` in state.rs lays it out."""
@@ -94,25 +106,26 @@ class FastShop:
 
     def brawl(self, other: "FastShop", seed: int = 0) -> Result:
         """Both shops fight, and take over what that changed."""
+        self._own()
+        other._own()
         out = (ctypes.c_int64 * 3)()
-        _checked(self._library.shop_brawl(self._shop, other._shop, seed & MASK, out))
+        checked(self._library.shop_brawl(self._shop, other._shop, seed & MASK, out))
         return Result(None if out[0] < 0 else out[0], out[1], out[2])
 
+    def _own(self) -> None:
+        if hasattr(self, "_game"):
+            raise RuntimeError("this shop belongs to a game: move there")
+
     def _read(self, function) -> list[int]:
-        room = ROOM
-        while True:
-            out = (ctypes.c_int64 * room)()
-            size = function(self._shop, out, room)
-            if size != NO_ROOM:
-                return out[: _checked(size)]
-            room *= 2
+        return read(function, self._shop)
 
 
 class SameLuckShop(Shop):
     """The Python shop with the luck of the compiled one."""
 
     def __init__(self, stock, hero=None, seed=0, name="me", health=START_HEALTH):
-        super().__init__(stock, hero, Luck(seed), name, health)
+        luck = seed if isinstance(seed, Luck) else Luck(seed)
+        super().__init__(stock, hero, luck, name, health)
 
     def pick(self, why, options):
         return options[self.rng.pick(len(options))]
@@ -136,14 +149,10 @@ class SameLuckShop(Shop):
         options = [
             p for p in self.stock.of_level("Treasure", level) if p.name not in held
         ]
-        return self._sample(options, TREASURE_CHOICES)
+        return self.rng.sample(options, TREASURE_CHOICES)
 
     def heroes_offered(self, options):
-        return self._sample(list(options), HERO_CHOICES)
-
-    def _sample(self, options, count):
-        count = min(count, len(options))
-        return [options.pop(self.rng.pick(len(options))) for _ in range(count)]
+        return self.rng.sample(options, HERO_CHOICES)
 
 
 def state(shop: Shop, engine: Engine) -> list[int]:
@@ -199,7 +208,18 @@ def moves(shop: Shop) -> tuple[list[Move], list[tuple[int, ...]]]:
     return found, rows
 
 
-def _checked(size: int) -> int:
+def read(function, pointer) -> list[int]:
+    """What a function of the library writes about a shop or a game."""
+    room = ROOM
+    while True:
+        out = (ctypes.c_int64 * room)()
+        size = function(pointer, out, room)
+        if size != NO_ROOM:
+            return out[: checked(size)]
+        room *= 2
+
+
+def checked(size: int) -> int:
     if size < 0:
         raise RuntimeError(PROBLEMS[size])
     return size

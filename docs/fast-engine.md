@@ -2,11 +2,12 @@
 
     cargo build --release --manifest-path engine/Cargo.toml
 
-[`engine/`](../engine/src) has the rules of [the fight engine](fight.md) and
-[the shop engine](shop-engine.md) in Rust, for
+[`engine/`](../engine/src) has the rules of [the fight engine](fight.md),
+[the shop engine](shop-engine.md) and [whole games](game.md) in Rust, for
 [training on search](search-training.md), which needs far more games than Python can play.
 It has no dependencies. [`fast.py`](../brawlin/fast.py) loads the library it builds,
-and [`fast_shop.py`](../brawlin/fast_shop.py) has its shop:
+[`fast_shop.py`](../brawlin/fast_shop.py) has its shop and
+[`fast_game.py`](../brawlin/fast_game.py) its games:
 
 ```python
 engine = Engine(catalog)  # once
@@ -17,16 +18,27 @@ shop = FastShop(engine, hero, seed=1)
 shop.next_round()
 shop.apply(3)  # a move by its number in shop.moves(), in the order of legal_moves
 shop.brawl(other)  # both fight, and take over what that changed
+
+game = FastGame(engine, seed=1)
+while not game.over:
+    for seat in game.waiting:  # everyone who has to move, in any order
+        game.apply(seat, 0)  # a move by its number in game.shop(seat).moves()
+print(game.standing)  # the winner first
 ```
+
+Nobody in the shop sees what the others do, so all eight can be asked at once, and a GPU can
+judge them together. The fights and the next round follow by themselves once all are ready.
+`game.copy(seed)` goes on from any moment with other luck, for looking ahead. The same seed,
+heroes and moves always give the same game, so `game.replay(moves)` plays one again.
 
 Build it again after every change in `engine/`, or Python goes on with the old one. It is
 built for the computer it is built on: Windows and Linux each need their own.
 
 ## It is the same as the Python engine
 
-`fight.py` and `shop.py` stay the reference: a rule is worked out there, and then goes into
-both. Both can
-have the same luck, from the same generator and asked for the same choices in the same order.
+`fight.py`, `shop.py` and `game.py` stay the reference: a rule is worked out there, and then
+goes into both. Both can have the same luck, from the same generator and asked for the same
+choices in the same order.
 Then not only the winner has to be the same, but everything a fight leaves behind: attacks,
 the number of choices, everyone's stats and bonuses, gold, quests and who died first.
 
@@ -57,11 +69,22 @@ The made-up tables have more upgrades, changed tribes and nearly finished quests
 To see whether the comparison notices mistakes, 11 rules were broken on purpose, one at a time.
 It found 10. The other needs The Holy Grail and Mimic together.
 
+In whole games, the shop of whoever moves is compared before every decision. At the start of
+every round and at the end, everyone's opponents, fights, last meetings, knockouts and places
+are compared too. Ghosts are the boards of those who are out.
+
+| | Games | Decisions | Fights | With a ghost | Different |
+|---|---|---|---|---|---|
+| By `shop`, `royals` and `trained` | 33 | 37,924 | 1,833 | 128 | 0 |
+| By chance, with more buying than selling | 52 | 47,481 | 3,051 | 219 | 0 |
+
+Six rules of the game were broken on purpose too, and all were found.
+
 This says that the two engines agree, not that they are right: against the real server the shop
 is [98% the same](shop-engine.md).
 
-`python -m unittest tests.test_fast tests.test_fast_shop` does a part of this in seconds. It is
-skipped where the engine is not built.
+`python -m unittest tests.test_fast tests.test_fast_shop tests.test_fast_game` does a part
+of this in half a minute. It is skipped where the engine is not built.
 
 ## Speed
 
@@ -83,5 +106,12 @@ moves and what every card shows:
 |---|---|---|
 | 1,353 moves a second | 185,000 | 137 times |
 
-What is missing for a search inside the engine is whole games, and the small network that picks
-the moves.
+Whole games with the moves that our bots made, without the time they think:
+
+| Python | Rust | |
+|---|---|---|
+| 1.08 seconds a game | 168 games a second | 181 times |
+
+With 6 threads it is 429 games a second and with 12 threads 563, on 10 cores.
+
+What is missing for a search inside the engine is the small network that picks the moves.

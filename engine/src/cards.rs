@@ -250,6 +250,8 @@ pub struct Cards {
     pub pool: [Vec<usize>; 2],
     /// What a shop can offer, by kind.
     pub stock: [Vec<usize>; KINDS.len()],
+    /// Those that both engines know.
+    pub heroes: Vec<usize>,
     bare: [usize; NAME_COUNT],
     named: [usize; NAME_COUNT], // `same` of the names above
 }
@@ -266,6 +268,7 @@ impl Cards {
             goldens: vec![],
             pool: [vec![], vec![]],
             stock: Default::default(),
+            heroes: vec![],
             bare: [NOWHERE; NAME_COUNT],
             named: [NOWHERE; NAME_COUNT],
         };
@@ -276,7 +279,7 @@ impl Cards {
                 .map(|field| field.parse::<i64>())
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| format!("line {}: {error}", index + 1))?;
-            let [attack, health, level, cost, kind, golden, drawn, offered, tribes, keywords, family, guest, again, upgrade, ref bonuses @ ..] =
+            let [attack, health, level, cost, kind, golden, drawn, offered, tribes, keywords, family, guest, again, upgrade, playable, ref bonuses @ ..] =
                 numbers[..]
             else {
                 return Err(format!("line {}: too few fields", index + 1));
@@ -320,6 +323,9 @@ impl Cards {
             }
             if name != Name::Other && golden == 0 && cards.bare[name as usize] == NOWHERE {
                 cards.bare[name as usize] = index;
+            }
+            if playable != 0 {
+                cards.heroes.push(index);
             }
             if offered != 0 {
                 cards.stock[kind as usize].push(index);
