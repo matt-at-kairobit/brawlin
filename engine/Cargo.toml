@@ -1,0 +1,13 @@
+[package]
+name = "brawlin-engine"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "brawlin_engine"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+lto = true
+codegen-units = 1

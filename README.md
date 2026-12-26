@@ -81,6 +81,17 @@ another game, or the game passes an hour. Ctrl+C leaves the game too.
 `play --games 20` plays that many, one after another, and `python -m brawlin stats`
 compares versions of the bot: see [docs/win-rate.md](docs/win-rate.md).
 
+## The compiled engine
+
+`engine/` is the start of a much faster game engine in Rust, so far for fights only. It is
+optional: only `brawlin.fast` uses it. With [Rust](https://rustup.rs) installed:
+
+```powershell
+cargo build --release --manifest-path engine/Cargo.toml
+```
+
+See [docs/fast-engine.md](docs/fast-engine.md).
+
 ## Game logs
 
 `brawlin.journal.Journal` writes a bot's game to `logs/` as JSON lines, one file per

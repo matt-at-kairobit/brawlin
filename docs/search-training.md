@@ -2,29 +2,49 @@
 
 The plan follows [the report on Slay the Spire](https://github.com/StS-Apotheosis/Apotheosis):
 a transformer picks moves, a search in the engine finds better ones, and the network is
-trained towards those. This page has the measurements so far and the design. Only the
-benchmark is built.
+trained towards those. This page has the measurements so far and the design. The
+benchmark and the fights of the compiled engine are built.
 
 ## What it costs with the engine we have
 
     python scripts/bench.py data/cards.json
 
-On Matt's Windows computer (12 threads, 10 workers, 2026-12-26, 20 games):
+Measured on 2026-12-26 with the trained player, on the two computers we have:
 
-| | |
-|---|---|
-| A game of the trained player | 4.7 s of one core, 1,328 decisions |
-| Options per decision | 24 |
-| One line: an option, played on to the next round | 11 more moves, 25 ms in the engine |
-| One search: every option in 4 worlds | **2.4 s** in the engine |
-| A million searches | **68 hours** |
+| | Windows, 10 workers | Linux, 22 workers |
+|---|---|---|
+| Processor threads | 12 | 24 |
+| A game | 4.7 s of one core | 4.1 s of one core |
+| Options per decision | 24 | 24 |
+| One line: an option, played on to the next round | 25 ms in the engine | 22 ms |
+| One search: every option in 4 worlds | **2.4 s** in the engine | **2.0 s** |
+| A million searches | **68 hours** | **26 hours** |
 
 The report's first stage updates its network after 8,192 fights of 160 steps, which is 1.3
-million searched decisions *per update*. With this engine that would take us almost four days
-per update. A GPU does not help with that part.
+million searched decisions *per update*. With this engine that would take the Linux computer
+33 hours per update. A GPU does not help with that part.
 
-A search also asks the network about 1,100 times what to do. The benchmark times a
-transformer of the size below; it still has to run on the computer with the GPU.
+## What the GPUs can do
+
+The Linux computer has two RTX 3060 cards with 12 GB each. One of them, with a transformer of
+9.9M parameters and 48 tokens (PyTorch 2.16, untuned):
+
+| Batch | States a second to play | When learning |
+|---|---|---|
+| 256 | 10,602 | 3,168 |
+| 1,024 | 10,560 | 2,569 |
+| 4,096 | does not fit | |
+
+A search with 24 options in 4 worlds plays 96 lines of about 10 moves. For 1.3 million
+searches, with both cards sharing the work evenly (about 21,000 states a second, not tried):
+
+| Who plays the moves inside a search | States for the transformer | Time per update |
+|---|---|---|
+| The transformer | 1.2 billion | about 16 hours |
+| The small network, the transformer judges the ends | 125 million | under 2 hours |
+
+So the small network plays the lines, inside the compiled engine, and the transformer only
+judges where they end. Updates will also have to be smaller than the report's.
 
 ## The engine has to be much faster
 
@@ -51,7 +71,7 @@ repeat the recorded games as well as the Python one does.
 | Input | A token for each card, the hero, treasures, the player, and each option |
 | Output | How good each option is, and the value of the position |
 | Value | Final place, plus a bonus for first, as for the trained player |
-| Search | Each option in K = 4 worlds, to the start of the next round, scored by the value |
+| Search | Each option in K = 4 worlds, played by the small network to the start of the next round, scored by the value |
 | New policy | In proportion to policy x exp(beta x value), with beta to be tuned |
 | Seats | 5 learn (4 to 6 to be compared), the rest are older versions, `trained`, `royals`, `shop` |
 | Opponents in a search | Boards of the same round from recent league games |
@@ -64,8 +84,9 @@ critic on games it has not seen, above all in rounds 8 to 14.
 
 ## Order of work
 
-1. Run the benchmark on the computer with the GPU.
-2. Build the compiled engine: fights first, then the shop, then whole games.
+1. Run the benchmark on the computer with the GPUs. Done.
+2. Build the [compiled engine](fast-engine.md): fights first (done), then the shop, then
+   whole games.
 3. Train the value network on games of the trained player, and compare it with the critic.
 4. Teach the transformer to copy the trained player, so that it does not start from nothing.
 5. Train it on search in league games, then label harder states offline.
