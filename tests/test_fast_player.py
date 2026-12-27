@@ -15,7 +15,7 @@ try:
     import numpy as np
 
     from brawlin.fast_player import Mind, Turn
-    from brawlin.learned import TRAINED, LearnedPolicy, Model, shipped
+    from brawlin.learned import TRAINED, LearnedPolicy, Model, favourite, shipped
 except ImportError:
     np, LearnedPolicy = None, object
 
@@ -166,6 +166,28 @@ class FastPlayerTest(unittest.TestCase):
                 again.apply(seat, turns[seat].choose(again.shop(seat)))
                 played += 1
         self.assertEqual((again.table(), played), (game.table(), count))
+
+    def test_it_can_take_any_option(self):
+        mind, _ = self.minds[0]
+        games = FastGame(self.engine, 5), FastGame(self.engine, 5)
+        turns = [[Turn(mind) for _ in range(8)] for _ in games]
+        for _ in range(300):
+            seat = games[0].waiting[0]
+            (one, other), shops = (t[seat] for t in turns), [g.shop(seat) for g in games]
+            if other.ending(shops[1]):
+                move = other.choose(shops[1])
+            else:
+                thought = other.think(shops[1])
+                best = favourite(thought.view, thought.chances)
+                move = other.take(shops[1], best)
+            self.assertEqual(one.choose(shops[0]), move)
+            for game in games:
+                game.apply(seat, move)
+        game = FastGame(self.engine, 5)
+        turn, shop = Turn(mind), game.shop(0)
+        count = len(turn.think(shop).chances)
+        moves = {Turn(mind).take(shop, option) for option in range(count)}
+        self.assertEqual(len(moves), count)
 
     def test_a_network_that_does_not_fit_is_refused(self):
         weights = dict(self.minds[0][1].network.weights)

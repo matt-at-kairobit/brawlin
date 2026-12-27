@@ -42,6 +42,21 @@ turn.think(game.shop(seat))  # all the options, with their chances
 mind.finish(game)  # plays for everyone, to the end
 ```
 
+[`fast_search.py`](../brawlin/fast_search.py) tries out what each option is worth, as
+[looking ahead](ahead.md) does:
+
+```python
+search = Search(engine)  # one for any number of threads
+values = search.values(turn, shop, worlds=[1, 2, 3, 4])  # a row for each option of think
+ends = search.ends(turn, shop, worlds=[1, 2, 3, 4])  # the shops there, for another judge
+if not turn.ending(shop):
+    move = turn.take(shop, values.mean(axis=1).argmax())
+```
+
+All options get the same worlds: the same rival, the same luck in the fight, and the same new
+cards as long as they use chance in the same way. `ends` has whole shops, with everything that
+`shop.state()` tells, or a number for being knocked out.
+
 Only Python reads the texts of the cards. What they mean goes to the engine as numbers, so a
 new pattern in `evaluate.py` needs no change in Rust.
 
@@ -106,11 +121,23 @@ chance of every option, and then the move:
 The chances differ by at most 0.00002, as numbers are added up in another order. Ten rules were
 broken on purpose, and all were found.
 
+A search is compared line by line: every option, in one world, for one round or two.
+
+| | Lines | Different |
+|---|---|---|
+| From decisions in league games | 7,766 | 0 |
+| From made-up tables | 5,612 | 0 |
+
+The values differ by at most 0.0000004. For 2,585 of these lines the whole shop at the end was
+compared too, and it was always the same. Three more searches, all from made-up tables, met the
+impossible Papa Bear and stopped both engines. Of 11 rules broken on purpose, 10 were found.
+The other is which treasure is taken when a turn takes more than 40 moves.
+
 This says that the two engines agree, not that they are right: against the real server the shop
 is [98% the same](shop-engine.md).
 
 `python -m unittest tests.test_fast tests.test_fast_shop tests.test_fast_game
-tests.test_fast_player` does a part of this in half a minute. It is skipped where the engine is not built.
+tests.test_fast_player tests.test_fast_search` does a part of this in a minute. It is skipped where the engine is not built.
 
 ## Speed
 
@@ -149,6 +176,16 @@ Whole games with eight trained players, thinking included:
 | Rust, 12 threads | 82 | 103,000 |
 
 That is 78 times faster on one core. Most of the time now goes to what the player sees and
-thinks, not to the rules. With about 12 moves in a line, a search with 24 options and 4 worlds
-should take about 0.05 seconds of a core, against 2.4 in Python. That is an estimate: the search
-itself comes next.
+thinks, not to the rules.
+
+Searches of every option (23 on average) in 4 worlds, judged by the critic we have:
+
+| | Searches a second | One line | 1.3 million searches |
+|---|---|---|---|
+| Rust, one core | 28 | 0.39 ms | 13 hours |
+| Rust, 6 threads | 82 | | 4.4 hours |
+| Rust, 12 threads | 103 | | 3.5 hours |
+
+Python takes 2.4 seconds for one such search, so this is about 70 times faster on one core.
+Separate processes are no faster than threads. This laptop has 2 fast cores and 8 slow ones, so
+the Linux computer may well gain more from its threads. That has not been measured.

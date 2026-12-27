@@ -45,6 +45,7 @@ class Mind:
         self.engine, self._library = engine, engine.library
         w = model.network.weights
         vocabulary, embedding = w["cards"].shape
+        self.vocabulary = vocabulary
         first, second = w["second"].shape
         inputs = w["state"].shape[0], w["option"].shape[0]
         if inputs != (STATE + len(BAGS) * embedding, OPTION + 3 * embedding):
@@ -73,17 +74,27 @@ class Turn:
 
     def __init__(self, mind: Mind):
         self.mind, self._library = mind, mind.engine.library
-        self._turn = self._library.turn_new()
+        self.pointer = self._library.turn_new()
 
     def __del__(self):
-        if getattr(self, "_turn", None):
-            self._library.turn_free(self._turn)
+        if getattr(self, "pointer", None):
+            self._library.turn_free(self.pointer)
 
     def choose(self, shop: FastShop) -> int:
         """A move by its number in shop.moves()."""
         return checked(
-            self._library.mind_choose(self.mind.pointer, self._turn, shop.pointer)
+            self._library.mind_choose(self.mind.pointer, self.pointer, shop.pointer)
         )
+
+    def take(self, shop: FastShop, option: int) -> int:
+        """The move for an option of `think`, by its row, whoever chose it."""
+        return checked(
+            self._library.mind_take(self.mind.pointer, self.pointer, shop.pointer, option)
+        )
+
+    def ending(self, shop: FastShop) -> bool:
+        """It has decided to end the turn: `choose` puts everyone in their place."""
+        return bool(self._library.turn_is_ending(self.pointer, shop.pointer))
 
     def think(self, shop: FastShop) -> Thought:
         """What it would choose from, without the end of the turn."""
@@ -91,7 +102,7 @@ class Turn:
         while True:
             out = np.empty(room, np.float32)
             size = self._library.mind_think(
-                self.mind.pointer, self._turn, shop.pointer,
+                self.mind.pointer, self.pointer, shop.pointer,
                 out.ctypes.data_as(ctypes.POINTER(ctypes.c_float)), room,
             )  # fmt: skip
             if size != NO_ROOM:

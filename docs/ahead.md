@@ -33,9 +33,24 @@ Four seats each against `trained`. Positive is better for looking ahead, with 95
 | 8 | 2 | 54 | 0.27 +/- 0.50 | 508 s |
 | **16** | **1** | **110** | **0.31 +/- 0.31** | 430 s |
 
-The last row is games that were not used to choose the settings. Its two halves gave
-0.53 +/- 0.41 and 0.09 +/- 0.46. So it probably helps a little, but this does not settle it:
-the margin reaches zero.
+**With the [compiled engine](fast-engine.md)** the last setting played 400 new games in six
+minutes: 0.48 +/- 0.17 places ahead. So it does help. The four seats with it won 63% of the
+games, where 50% is even. It is the same rule, but there the rivals are the same for every
+option, and it goes on from the shop as it is, not from what the server shows of it.
+
+Searching all options that are at least 1% likely, and choosing by log(chance) + beta x value,
+is no clear improvement on that with this critic (120 to 150 games each):
+
+| Worlds | Beta | Places ahead |
+|---|---|---|
+| 4 | 2 | 0.10 +/- 0.28 |
+| 4 | 6 | 0.14 +/- 0.30 |
+| 4 | 20 | 0.33 +/- 0.30 |
+| 16 | 6 | 0.10 +/- 0.30 |
+| 16 | 20 | 0.56 +/- 0.33 |
+
+What follows is about the 110 games in Python, which were not used to choose the settings.
+Their two halves gave 0.53 +/- 0.41 and 0.09 +/- 0.46, so they did not settle it.
 
 Fights between the two, in those 110 games:
 

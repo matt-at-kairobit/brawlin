@@ -70,6 +70,13 @@ class FastShop:
             raise IndexError("no such player")
         return shop
 
+    @classmethod
+    def at(cls, engine: Engine, pointer: int) -> "FastShop":
+        """One that the engine made, and that is ours from now on."""
+        shop = cls.__new__(cls)
+        shop.engine, shop._library, shop.pointer = engine, engine.library, pointer
+        return shop
+
     def __del__(self):
         if getattr(self, "pointer", None) and not hasattr(self, "_game"):
             self._library.shop_free(self.pointer)

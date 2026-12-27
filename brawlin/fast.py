@@ -119,6 +119,9 @@ class Luck:
         count = min(count, len(options))
         return [options.pop(self.pick(len(options))) for _ in range(count)]
 
+    def choice(self, options: Sequence):
+        return options[self.pick(len(options))]
+
     def shuffle(self, options: list) -> None:
         options[:] = self.sample(options, len(options))
 
@@ -166,7 +169,7 @@ class Engine:
         """Before the first blow of a Fight in Python: that one changes the sides.
 
         A script has the number of the option that chance took, for every choice."""
-        boards = self._written(ours, theirs)
+        boards = _numbers(self.written(ours, theirs))
         chosen = None if script is None else _numbers(script)
         while True:
             out = (ctypes.c_int64 * self._room)()
@@ -182,7 +185,7 @@ class Engine:
         return self._end(iter(out[:size]))
 
     def odds(self, ours: Side, theirs: Side, times: int, seed: int = 0) -> Odds:
-        boards, out = self._written(ours, theirs), (ctypes.c_int64 * 5)()
+        boards, out = _numbers(self.written(ours, theirs)), (ctypes.c_int64 * 5)()
         size = self.library.fight_odds(
             self.cards, boards, len(boards), seed & MASK, times, out
         )
@@ -190,8 +193,8 @@ class Engine:
             raise RuntimeError(PROBLEMS[size])
         return Odds((out[0], out[1]), out[2], (out[3], out[4]))
 
-    def _written(self, *sides: Side) -> ctypes.Array:
-        """Both boards as a row of numbers, for `Boards::read` in lib.rs."""
+    def written(self, *sides: Side) -> list[int]:
+        """Boards as a row of numbers, for `Reader::side` in lib.rs."""
         number, row = self._numbers, []
         for side in sides:
             row += [side.level, number[side.hero.uuid] if side.hero else -1]
@@ -204,7 +207,7 @@ class Engine:
             for f in side.fighters:
                 row += [number[f.params.uuid], f.attack, f.health, f.slot]
                 row += [tribes(f.tribes), f.full, f.quest]
-        return _numbers(row)
+        return row
 
     def _end(self, row: Iterator[int]) -> End:
         winner, damage, attacks, choices = _take(row, 4)
@@ -347,10 +350,24 @@ def _open(path: str | Path) -> ctypes.CDLL:
     for free in (library.mind_free, library.turn_free):
         free.argtypes, free.restype = (ctypes.c_void_p,), None
     library.mind_choose.argtypes = mind, turn, shop
+    library.mind_take.argtypes, library.mind_take.restype = (mind, turn, shop, size), count
+    library.turn_is_ending.argtypes = turn, shop
+    library.turn_is_ending.restype = count
     library.mind_think.argtypes = mind, turn, shop, reals, size
     library.mind_finish.argtypes = mind, game
     for function in (library.mind_choose, library.mind_think, library.mind_finish):
         function.restype = count
+    search, exact = ctypes.c_void_p, ctypes.POINTER(ctypes.c_double)
+    library.search_new.argtypes = (
+        ctypes.c_void_p, reals, size, size, size, numbers, size, exact, size,
+    )  # fmt: skip
+    library.search_new.restype = search
+    library.search_free.argtypes, library.search_free.restype = (search,), None
+    library.search_run.argtypes = (
+        search, mind, turn, shop, numbers, size, size, ctypes.POINTER(seed), size,
+        exact, ctypes.POINTER(shop), size,
+    )  # fmt: skip
+    library.search_run.restype = count
     others = library.shop_next_round, library.shop_choices, library.shop_apply
     for function in (*readers, *others, library.shop_brawl, library.shop_speed):
         function.restype = count

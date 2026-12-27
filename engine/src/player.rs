@@ -15,7 +15,7 @@ pub const STATE: usize = 24 + TRIBES;
 const SEEN: usize = 9;
 const FACTS: usize = KINDS + 4 + 2 * SEEN + 2; // then what the card is like
 pub const OPTION: usize = FACTS + 2 + TRIBES + KEYWORDS;
-const BAGS: usize = 5;
+pub const BAGS: usize = 5;
 const HAND: usize = 4;
 const KEEPS_BEST: i64 = 8;
 
@@ -96,17 +96,27 @@ struct Table {
 }
 
 /// Weights in rows: one for every input.
-struct Layer {
+pub struct Layer {
     width: usize,
-    weights: Vec<f32>,
+    pub weights: Vec<f32>,
 }
 
 impl Layer {
+    /// The next table of these.
+    pub fn take(from: &mut &[f32], rows: usize, width: usize) -> Layer {
+        let (now, later) = from.split_at(rows * width);
+        *from = later;
+        Layer {
+            width,
+            weights: now.to_vec(),
+        }
+    }
+
     fn row(&self, input: usize) -> &[f32] {
         &self.weights[input * self.width..][..self.width]
     }
 
-    fn add(&self, input: usize, value: f32, out: &mut [f32]) {
+    pub fn add(&self, input: usize, value: f32, out: &mut [f32]) {
         if value != 0.0 {
             for (out, weight) in out.iter_mut().zip(self.row(input)) {
                 *out += value * weight;
@@ -142,14 +152,7 @@ impl Network {
             first,
             second,
         } = sizes;
-        let mut take = |rows: usize, width: usize| {
-            let (now, later) = weights.split_at(rows * width);
-            weights = later;
-            Layer {
-                width,
-                weights: now.to_vec(),
-            }
-        };
+        let mut take = |rows, width| Layer::take(&mut weights, rows, width);
         let network = Network {
             cards: take(vocabulary, embedding),
             state: take(STATE + BAGS * embedding, first),
@@ -247,6 +250,31 @@ pub struct Turn {
     arranged: Vec<(usize, Id)>,
 }
 
+impl Turn {
+    /// Nothing is left to decide this round.
+    pub fn is_ending(&self, shop: &Shop) -> bool {
+        self.round == shop.round && self.ending && shop.picks.is_empty()
+    }
+
+    /// The same turn after this choice, for someone who plays it out.
+    pub fn follow(&self, round: i64, choice: &Choice) -> Turn {
+        let mut played = if self.round == round {
+            self.played.clone()
+        } else {
+            vec![]
+        };
+        if choice.way == Way::Play {
+            played.push(choice.step.item);
+        }
+        Turn {
+            round,
+            ending: choice.way == Way::EndTurn,
+            played,
+            ..Turn::default()
+        }
+    }
+}
+
 /// A decision before it is made.
 pub struct Thought {
     pub choices: Vec<Choice>,
@@ -295,13 +323,7 @@ impl<'a> Mind<'a> {
 
     /// The best move. Nothing to choose from is a mistake of the caller.
     pub fn choose(&self, turn: &mut Turn, shop: &Shop) -> Move {
-        if turn.round != shop.round {
-            *turn = Turn {
-                round: shop.round,
-                ..Turn::default()
-            };
-        }
-        if turn.ending && shop.picks.is_empty() {
+        if turn.is_ending(shop) {
             return self.end(turn, shop);
         }
         let thought = self.think(turn, shop);
@@ -311,6 +333,12 @@ impl<'a> Mind<'a> {
 
     /// The move for a choice, which the turn then remembers.
     pub fn take(&self, turn: &mut Turn, shop: &Shop, choice: &Choice) -> Move {
+        if turn.round != shop.round {
+            *turn = Turn {
+                round: shop.round,
+                ..Turn::default()
+            };
+        }
         match choice.way {
             Way::EndTurn => {
                 turn.ending = true;
@@ -579,7 +607,16 @@ impl<'a> Mind<'a> {
         }
     }
 
-    fn view(&self, shop: &Shop, table: &Table, choices: &[Choice]) -> View {
+    /// What a view shows without its options, for a judge.
+    pub fn glance(&self, shop: &Shop) -> ([f32; STATE], [Vec<usize>; BAGS]) {
+        let table = self.table(shop);
+        let choices = self.choices(shop, &table);
+        let gains = self.gains(&table, &choices);
+        let state = self.state(shop, &table, &choices, &gains, &self.facts(shop, &table));
+        (state, self.bags(shop, &table))
+    }
+
+    fn gains(&self, table: &Table, choices: &[Choice]) -> Vec<f64> {
         let mut gains: Vec<f64> = Vec::with_capacity(choices.len());
         for (at, choice) in choices.iter().enumerate() {
             // Keeping comes right after buying the same card.
@@ -593,6 +630,10 @@ impl<'a> Mind<'a> {
             };
             gains.push(gain);
         }
+        gains
+    }
+
+    fn facts(&self, shop: &Shop, table: &Table) -> Facts {
         let owned = || table.board.iter().chain(&table.hand);
         let mut copies: Vec<(usize, i64)> = vec![]; // by name
         for card in owned()
@@ -608,29 +649,40 @@ impl<'a> Mind<'a> {
         for card in &table.board {
             each_bit(card.tribes, |tribe| tribes[tribe] += 1);
         }
-        let facts = Facts {
+        Facts {
             gold: shop.gold,
             usual: table.usual,
             copies,
             tribes,
-        };
+        }
+    }
+
+    fn name(&self, card: &Seen) -> usize {
+        self.meanings[card.card].number
+    }
+
+    fn bags(&self, shop: &Shop, table: &Table) -> [Vec<usize>; BAGS] {
+        let names = |cards: &[Seen]| cards.iter().map(|card| self.name(card)).collect();
+        let hero = shop.hero.map(|hero| self.meanings[hero].number);
+        [
+            names(&table.board),
+            names(&table.hand),
+            names(&table.treasures),
+            names(&table.offers),
+            hero.into_iter().collect(),
+        ]
+    }
+
+    fn view(&self, shop: &Shop, table: &Table, choices: &[Choice]) -> View {
+        let (gains, facts) = (self.gains(table, choices), self.facts(shop, table));
         let options = choices.iter().zip(&gains);
         let options = options
             .map(|(choice, &gain)| self.option(choice, gain, &facts))
             .collect();
-        let name = |card: &Seen| self.meanings[card.card].number;
-        let names = |cards: &[Seen]| cards.iter().map(name).collect::<Vec<_>>();
-        let hero = shop.hero.map(|hero| self.meanings[hero].number);
-        let number = |card: &Option<Seen>| card.as_ref().map_or(0, name);
+        let number = |card: &Option<Seen>| card.as_ref().map_or(0, |card| self.name(card));
         View {
             state: self.state(shop, table, choices, &gains, &facts),
-            bags: [
-                names(&table.board),
-                names(&table.hand),
-                names(&table.treasures),
-                names(&table.offers),
-                hero.into_iter().collect(),
-            ],
+            bags: self.bags(shop, table),
             options,
             cards: choices.iter().map(|choice| number(&choice.card)).collect(),
             targets: choices

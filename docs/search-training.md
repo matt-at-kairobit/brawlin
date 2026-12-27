@@ -57,7 +57,8 @@ Three ways to get there, which add up:
    decisions of a game are. The report searches every action; we have more of them.
 3. **Many games at once**, so that the GPU gets thousands of states in one batch.
 
-The aim is one line in 0.25 ms or less, a hundredth of now. That is a goal, not a measurement.
+The aim was one line in 0.25 ms or less, a hundredth of the Python engine. It is 0.39 ms on one
+core of the Windows computer: [the measurements](fast-engine.md#speed).
 
 The Python engine stays as the reference. Both get the same state and the same choices of
 chance and must end in the same place, over thousands of games, and the compiled engine must
@@ -68,7 +69,7 @@ repeat the recorded games as well as the Python one does.
 | Part | First version |
 |---|---|
 | Network | Transformer, 8 layers, width 320, about 10M parameters (report: 14M) |
-| Input | A token for each card, the hero, treasures, the player, and each option |
+| Input | The whole state, nothing summed up: see below |
 | Output | How good each option is, and the value of the position |
 | Value | Final place, plus a bonus for first, as for the trained player |
 | Search | Each option in K = 4 worlds, played by the small network to the start of the next round, scored by the value |
@@ -76,17 +77,41 @@ repeat the recorded games as well as the Python one does.
 | Seats | 5 learn (4 to 6 to be compared), the rest are older versions, `trained`, `royals`, `shop` |
 | Opponents in a search | Boards of the same round from recent league games |
 
+### Nothing about the state gets lost
+
+The networks we have see a summary: 49 numbers about the whole table, and for each zone which
+names are in it. A card's name, stats and slot are not tied together, so they cannot tell
+which of two characters is the big one, or who stands behind whom. Upgraded and plain cards
+have the same name there. The new networks, the value network included, get everything a player
+can know, one token for each thing:
+
+| Token | What it says |
+|---|---|
+| Each card on the board, in the hand and in the shop | Which card it is, plain or upgraded, zone, slot, attack, health, cost, tribes it has now, quest counter, bonuses only for this round |
+| The hero | Which hero, with its counter |
+| Each treasure | Which treasure, and its slot |
+| Each treasure or hero on offer | Which one |
+| The player | Round, gold, level, experience, health, lock, whether a spell was cast, and what is remembered for later rounds |
+| Each option | What it does, and which of the tokens above it is about: the card and its target |
+
+"Which card" is a learned vector of its own for each card, next to what its text means.
+Equal cards stay separate tokens. A test has to show it: from the tokens the state must be
+rebuilt exactly, for every position of recorded and league games.
+
+The search can hand over the full positions where its lines end (`Search.ends`), not only the
+summary that the present critic gets.
+
 The report's beta of 10 is for win probabilities and its own rewards. Ours have another scale.
 
-[Looking ahead](ahead.md) is a warning: with the critic we have, one round ahead helped only
-early fights. So the value network comes before the search, and has to beat the current
+[Looking ahead](ahead.md) shows that search helps, with the critic we have: about half a place.
+But one round ahead helped only early fights when we looked at them. So the value network comes before the search, and has to beat the current
 critic on games it has not seen, above all in rounds 8 to 14.
 
 ## Order of work
 
 1. Run the benchmark on the computer with the GPUs. Done.
 2. Build the [compiled engine](fast-engine.md): fights, the shop, whole games and the small
-   network that plays the moves. Done. The search itself goes in next.
+   network that plays the moves, and the search. Done.
 3. Train the value network on games of the trained player, and compare it with the critic.
 4. Teach the transformer to copy the trained player, so that it does not start from nothing.
 5. Train it on search in league games, then label harder states offline.

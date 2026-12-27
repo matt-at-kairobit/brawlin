@@ -9,6 +9,7 @@ pub mod game;
 mod places;
 pub mod player;
 pub mod rate;
+pub mod search;
 pub mod shop;
 mod shop_cards;
 mod state;
@@ -18,7 +19,8 @@ use chance::{Chance, Luck};
 use fight::{Fight, Fighter, InHand, Outcome, Side, SLOTS};
 use game::Game;
 use player::{Mind, Sizes, Thought, Turn};
-use shop::{brawl, Act, Shop};
+use search::{End, Judge, Rival, Rivals, Search};
+use shop::{brawl, Act, Move, Shop};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
 
@@ -43,6 +45,33 @@ impl Reader<'_> {
     fn list(&mut self, cards: &Cards) -> Vec<usize> {
         (0..self.next()).map(|_| self.card(cards)).collect()
     }
+
+    /// One side of a fight. Its fighters join the others.
+    fn side(&mut self, cards: &Cards, side: usize, fighters: &mut Vec<Fighter>) -> Side {
+        let level = self.next();
+        let hero = Some(self.next())
+            .filter(|&hero| hero >= 0)
+            .map(|hero| hero as usize);
+        let (treasures, spells) = (self.list(cards), self.list(cards));
+        let hand = (0..self.next())
+            .map(|_| InHand {
+                card: self.card(cards),
+                attack: self.next(),
+                health: self.next(),
+            })
+            .collect();
+        for _ in 0..self.next() {
+            let (card, attack) = (self.card(cards), self.next());
+            let (health, slot) = (self.next(), self.next() as usize);
+            let tribes = self.next() as u32;
+            let mut fighter = Fighter::new(card, (attack, health), slot, tribes, side);
+            fighter.full = self.next();
+            fighter.quest = self.next();
+            assert!(fighter.slot < SLOTS, "no such slot");
+            fighters.push(fighter);
+        }
+        Side::new(cards, level, hero, &treasures, spells, hand)
+    }
 }
 
 /// Both sides as a fight starts.
@@ -55,31 +84,7 @@ impl Boards {
     fn read(cards: &Cards, numbers: &[i64]) -> Boards {
         let mut from = Reader(numbers.iter());
         let mut fighters = vec![];
-        let sides = [0, 1].map(|side| {
-            let level = from.next();
-            let hero = Some(from.next())
-                .filter(|&hero| hero >= 0)
-                .map(|hero| hero as usize);
-            let (treasures, spells) = (from.list(cards), from.list(cards));
-            let hand = (0..from.next())
-                .map(|_| InHand {
-                    card: from.card(cards),
-                    attack: from.next(),
-                    health: from.next(),
-                })
-                .collect();
-            for _ in 0..from.next() {
-                let (card, attack) = (from.card(cards), from.next());
-                let (health, slot) = (from.next(), from.next() as usize);
-                let tribes = from.next() as u32;
-                let mut fighter = Fighter::new(card, (attack, health), slot, tribes, side);
-                fighter.full = from.next();
-                fighter.quest = from.next();
-                assert!(fighter.slot < SLOTS, "no such slot");
-                fighters.push(fighter);
-            }
-            Side::new(cards, level, hero, &treasures, spells, hand)
-        });
+        let sides = [0, 1].map(|side| from.side(cards, side, &mut fighters));
         Boards { sides, fighters }
     }
 
@@ -585,11 +590,39 @@ pub unsafe extern "C" fn mind_choose(
     shop: *const Shop<'static>,
 ) -> i64 {
     let (mind, turn, shop) = (&*mind, &mut *turn, &*shop);
+    guarded(|| number(shop, mind.choose(turn, shop)))
+}
+
+fn number(shop: &Shop, step: Move) -> i64 {
+    let found = shop.moves().iter().position(|&legal| legal == step);
+    found.expect("a legal move") as i64
+}
+
+/// The move for some option of `mind_think`, which the player then remembers.
+///
+/// # Safety
+/// As for `mind_choose`.
+#[no_mangle]
+pub unsafe extern "C" fn mind_take(
+    mind: *const Mind<'static>,
+    turn: *mut Turn,
+    shop: *const Shop<'static>,
+    option: usize,
+) -> i64 {
+    let (mind, turn, shop) = (&*mind, &mut *turn, &*shop);
     guarded(|| {
-        let step = mind.choose(turn, shop);
-        let found = shop.moves().iter().position(|&legal| legal == step);
-        found.expect("a legal move") as i64
+        let choices = mind.think(turn, shop).choices;
+        number(shop, mind.take(turn, shop, &choices[option]))
     })
+}
+
+/// 1 if the player has decided to end the turn, and only places are left to change.
+///
+/// # Safety
+/// As for `mind_choose`.
+#[no_mangle]
+pub unsafe extern "C" fn turn_is_ending(turn: *const Turn, shop: *const Shop<'static>) -> i64 {
+    (*turn).is_ending(&*shop) as i64
 }
 
 /// All that a decision is made from, to compare: the number of options; what the network
@@ -651,5 +684,111 @@ pub unsafe extern "C" fn mind_finish(mind: *const Mind<'static>, game: *mut Game
             game.play(seat, step);
             count += 1;
         }
+    })
+}
+
+/// A search: `judge` has the weights of the judge, one table after the other, with `wide`
+/// numbers in a layer. `boards` has the number of rounds, how many boards each has, and
+/// then the boards as in `fight_run`, one side each; `ends` is what going out in each round
+/// is worth.
+///
+/// # Safety
+/// The lists must be as long as they say, and `cards` must stay for as long as the search.
+/// Free it with `search_free`.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn search_new(
+    cards: *const Cards,
+    judge: *const f32,
+    weights: usize,
+    vocabulary: usize,
+    wide: usize,
+    boards: *const i64,
+    numbers: usize,
+    ends: *const f64,
+    rounds: usize,
+) -> *mut Search<'static> {
+    let cards: &'static Cards = &*cards;
+    let judge = slice::from_raw_parts(judge, weights);
+    let boards = slice::from_raw_parts(boards, numbers);
+    let ends = slice::from_raw_parts(ends, rounds).to_vec();
+    let made = catch_unwind(|| {
+        let mut from = Reader(boards.iter());
+        let counts: Vec<i64> = (0..from.next()).map(|_| from.next()).collect();
+        let mut rival = || {
+            let mut fighters = vec![];
+            let side = from.side(cards, 1, &mut fighters);
+            Rival { side, fighters }
+        };
+        let boards = counts
+            .iter()
+            .map(|&count| (0..count).map(|_| rival()).collect());
+        let rivals = Rivals::new(boards.collect(), ends);
+        Search::new(cards, Judge::new(vocabulary, wide, judge), rivals)
+    });
+    made.map_or(std::ptr::null_mut(), |search| {
+        Box::into_raw(Box::new(search))
+    })
+}
+
+/// # Safety
+/// `search` must come from `search_new` and not be used again.
+#[no_mangle]
+pub unsafe extern "C" fn search_free(search: *mut Search<'static>) {
+    if !search.is_null() {
+        drop(Box::from_raw(search));
+    }
+}
+
+/// Writes the value of every option in every world, a row for each option. `options` are
+/// numbers in the list of `mind_think`; without any, all are tried. Returns how many
+/// values there are. With `ends`, the judge is not asked: the shops go there, to be freed
+/// with `shop_free`, or null for a knockout, and only those have a value.
+///
+/// # Safety
+/// All must come from their `_new` functions, or the shop from `game_shop`. The lists must
+/// be as long as they say, and `out` must have room for `room` numbers, as must `ends`
+/// unless it is null.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn search_run(
+    search: *const Search<'static>,
+    mind: *const Mind<'static>,
+    turn: *const Turn,
+    shop: *const Shop<'static>,
+    options: *const i64,
+    count: usize,
+    rounds: usize,
+    worlds: *const u64,
+    seeds: usize,
+    out: *mut f64,
+    ends: *mut *mut Shop<'static>,
+    room: usize,
+) -> i64 {
+    let (search, mind, turn, shop) = (&*search, &*mind, &*turn, &*shop);
+    let options = slice::from_raw_parts(options, count);
+    let worlds = slice::from_raw_parts(worlds, seeds);
+    guarded(|| {
+        let options: Vec<usize> = options.iter().map(|&option| option as usize).collect();
+        let lines = search.run(mind, turn, shop, &options, rounds, worlds);
+        let size = lines.len();
+        if size > room {
+            return NO_ROOM;
+        }
+        let out = slice::from_raw_parts_mut(out, size);
+        if ends.is_null() {
+            for (out, end) in out.iter_mut().zip(lines) {
+                *out = search.value(mind, &end);
+            }
+            return size as i64;
+        }
+        let ends = slice::from_raw_parts_mut(ends, size);
+        for ((out, place), end) in out.iter_mut().zip(ends).zip(lines) {
+            (*out, *place) = match end {
+                End::Out(value) => (value, std::ptr::null_mut()),
+                End::Next(shop) => (f64::NAN, Box::into_raw(shop)),
+            };
+        }
+        size as i64
     })
 }

@@ -20,7 +20,7 @@ import numpy as np
 
 from . import shop_cards
 from .catalog import CardParams
-from .fight import Cards, Fight, Fighter, Side
+from .fight import Cards, Fight, Fighter, Result, Side
 from .learned import (
     TRAINED, Batch, LearnedPolicy, Model, Option, View, options, shipped,
 )  # fmt: skip
@@ -57,9 +57,10 @@ class Rivals:
 
     def side(self, number: int, rng: random.Random) -> Side:
         """Some board of this round. Every fight needs its own, as it changes them."""
-        level, hero, treasures, fighters = rng.choice(
-            self.boards[min(number, len(self.boards)) - 1]
-        )
+        return self.made(rng.choice(self.boards[min(number, len(self.boards)) - 1]))
+
+    def made(self, board: list) -> Side:
+        level, hero, treasures, fighters = board
         known = self.stock.by_id
         return Side(
             [
@@ -146,9 +147,16 @@ class LookAhead(LearnedPolicy):
         """How well things go after this option, once, in the reward of the training."""
         shop = shop_from(state, self.stock, spell_used=self._cast)
         shop.rng, shop._ids = rng, 1 << 100  # new cards, new numbers
+        return self.play_on(shop, option, self._played, rng)
+
+    def play_on(
+        self, shop: Shop, option: Option, played: dict, rng: random.Random
+    ) -> float:
+        """The same in a shop of its own. `played` is what went from the hand to the
+        board this round, and `rng` decides about the fights."""
         follower = self.follower
-        follower._new_round(state)
-        follower._played = dict(self._played)
+        follower._new_round(shop.state)
+        follower._played = dict(played)
         follower._ending = option.kind == "end turn"
         if not follower._ending:
             if option.kind == "play":
@@ -157,13 +165,16 @@ class LookAhead(LearnedPolicy):
         for left in reversed(range(self.rounds)):
             self._finish_turn(shop)
             side, foe = shop.side(), self.rivals.side(shop.round, rng)
-            result = Fight(self.cards, side, foe, rng).run()
+            result = self.brawl(side, foe, rng)
             won = None if result.winner is None else result.winner == 0
             shop.fought(side, foe, won, result.damage)
             if shop.health <= 0:
                 return self.rivals.end(shop.round)
             shop.next_round()
         return self._judge(shop)
+
+    def brawl(self, ours: Side, theirs: Side, rng: random.Random) -> Result:
+        return Fight(self.cards, ours, theirs, rng).run()
 
     def _finish_turn(self, shop: Shop) -> None:
         for _ in range(LONGEST):
