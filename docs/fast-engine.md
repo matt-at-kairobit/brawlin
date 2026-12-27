@@ -31,6 +31,20 @@ judge them together. The fights and the next round follow by themselves once all
 `game.copy(seed)` goes on from any moment with other luck, for looking ahead. The same seed,
 heroes and moves always give the same game, so `game.replay(moves)` plays one again.
 
+[`fast_player.py`](../brawlin/fast_player.py) has the players that [learned](learning.md),
+with their network, the points for strength, the guards and [the places](positions.md):
+
+```python
+mind = Mind(engine, shipped(TRAINED))  # one for any number of players and threads
+turn = Turn(mind)  # one for each player
+game.apply(seat, turn.choose(game.shop(seat)))
+turn.think(game.shop(seat))  # all the options, with their chances
+mind.finish(game)  # plays for everyone, to the end
+```
+
+Only Python reads the texts of the cards. What they mean goes to the engine as numbers, so a
+new pattern in `evaluate.py` needs no change in Rust.
+
 Build it again after every change in `engine/`, or Python goes on with the old one. It is
 built for the computer it is built on: Windows and Linux each need their own.
 
@@ -80,11 +94,23 @@ are compared too. Ghosts are the boards of those who are out.
 
 Six rules of the game were broken on purpose too, and all were found.
 
+For the learned players, everything the network sees is compared at every decision, then the
+chance of every option, and then the move:
+
+| | Decisions | Different |
+|---|---|---|
+| In 23 whole games | 27,806 | 0 |
+| From 4,544 recorded positions | 17,011 | 0 |
+| On 3,068 made-up tables | 41,630 | 0 |
+
+The chances differ by at most 0.00002, as numbers are added up in another order. Ten rules were
+broken on purpose, and all were found.
+
 This says that the two engines agree, not that they are right: against the real server the shop
 is [98% the same](shop-engine.md).
 
-`python -m unittest tests.test_fast tests.test_fast_shop tests.test_fast_game` does a part
-of this in half a minute. It is skipped where the engine is not built.
+`python -m unittest tests.test_fast tests.test_fast_shop tests.test_fast_game
+tests.test_fast_player` does a part of this in half a minute. It is skipped where the engine is not built.
 
 ## Speed
 
@@ -114,4 +140,15 @@ Whole games with the moves that our bots made, without the time they think:
 
 With 6 threads it is 429 games a second and with 12 threads 563, on 10 cores.
 
-What is missing for a search inside the engine is the small network that picks the moves.
+Whole games with eight trained players, thinking included:
+
+| | Games a second | Moves a second |
+|---|---|---|
+| Python | 0.24 | 300 |
+| Rust, one core | 18.5 | 23,500 |
+| Rust, 12 threads | 82 | 103,000 |
+
+That is 78 times faster on one core. Most of the time now goes to what the player sees and
+thinks, not to the rules. With about 12 moves in a line, a search with 24 options and 4 worlds
+should take about 0.05 seconds of a core, against 2.4 in Python. That is an estimate: the search
+itself comes next.

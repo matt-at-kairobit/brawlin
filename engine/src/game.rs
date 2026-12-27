@@ -5,7 +5,7 @@
 use crate::cards::{Cards, Kind};
 use crate::chance::{Chance, Luck};
 use crate::fight::Outcome;
-use crate::shop::{brawl, Shop};
+use crate::shop::{brawl, Move, Shop};
 
 const MAX_MOVES: i64 = 300; // in one round; then the time is up
 const MAX_ROUNDS: i64 = 40; // then health decides
@@ -98,9 +98,15 @@ impl<'a> Game<'a> {
 
     /// A legal move for one player, by its number.
     pub fn apply(&mut self, seat: usize, chosen: usize) {
+        let step = self.seats[seat].shop.moves()[chosen];
+        self.play(seat, step);
+    }
+
+    /// The same with the move itself. It is not checked.
+    pub fn play(&mut self, seat: usize, step: Move) {
         let seat = &mut self.seats[seat];
         assert!(!self.over && !seat.ready, "not this player's turn");
-        seat.shop.apply(seat.shop.moves()[chosen]);
+        seat.shop.apply(step);
         seat.moves += 1;
         seat.ready = seat.shop.done || seat.moves == MAX_MOVES;
         self.go_on();

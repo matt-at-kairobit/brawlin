@@ -6,6 +6,9 @@ pub mod cards;
 pub mod chance;
 pub mod fight;
 pub mod game;
+mod places;
+pub mod player;
+pub mod rate;
 pub mod shop;
 mod shop_cards;
 mod state;
@@ -14,6 +17,7 @@ use cards::Cards;
 use chance::{Chance, Luck};
 use fight::{Fight, Fighter, InHand, Outcome, Side, SLOTS};
 use game::Game;
+use player::{Mind, Sizes, Thought, Turn};
 use shop::{brawl, Act, Shop};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
@@ -507,5 +511,145 @@ pub unsafe extern "C" fn game_replay(
             game.apply(seat, choice as usize);
         }
         count as i64
+    })
+}
+
+/// A player that learned: `meanings` is a line for every card, see `meanings` in
+/// fast_player.py. The weights come one table after the other.
+///
+/// # Safety
+/// `text` must be `length` bytes and `weights` `count` numbers long, and `cards` must stay
+/// for as long as the mind. Free it with `mind_free`.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn mind_new(
+    cards: *const Cards,
+    text: *const u8,
+    length: usize,
+    weights: *const f32,
+    count: usize,
+    vocabulary: usize,
+    embedding: usize,
+    first: usize,
+    second: usize,
+) -> *mut Mind<'static> {
+    let cards: &'static Cards = &*cards;
+    let text = slice::from_raw_parts(text, length);
+    let weights = slice::from_raw_parts(weights, count);
+    let made = catch_unwind(|| {
+        let text = std::str::from_utf8(text).expect("text");
+        let meanings = text.lines().map(state::meaning).collect();
+        let sizes = Sizes {
+            vocabulary,
+            embedding,
+            first,
+            second,
+        };
+        Mind::new(cards, meanings, sizes, weights)
+    });
+    made.map_or(std::ptr::null_mut(), |mind| Box::into_raw(Box::new(mind)))
+}
+
+/// # Safety
+/// `mind` must come from `mind_new` and not be used again.
+#[no_mangle]
+pub unsafe extern "C" fn mind_free(mind: *mut Mind<'static>) {
+    if !mind.is_null() {
+        drop(Box::from_raw(mind));
+    }
+}
+
+/// What a player remembers during a round. Free it with `turn_free`.
+#[no_mangle]
+pub extern "C" fn turn_new() -> *mut Turn {
+    Box::into_raw(Box::default())
+}
+
+/// # Safety
+/// `turn` must come from `turn_new` and not be used again.
+#[no_mangle]
+pub unsafe extern "C" fn turn_free(turn: *mut Turn) {
+    if !turn.is_null() {
+        drop(Box::from_raw(turn));
+    }
+}
+
+/// The player's move in a shop, by its number in the list of `shop_moves`.
+///
+/// # Safety
+/// All must come from their `_new` functions, or the shop from `game_shop`.
+#[no_mangle]
+pub unsafe extern "C" fn mind_choose(
+    mind: *const Mind<'static>,
+    turn: *mut Turn,
+    shop: *const Shop<'static>,
+) -> i64 {
+    let (mind, turn, shop) = (&*mind, &mut *turn, &*shop);
+    guarded(|| {
+        let step = mind.choose(turn, shop);
+        let found = shop.moves().iter().position(|&legal| legal == step);
+        found.expect("a legal move") as i64
+    })
+}
+
+/// All that a decision is made from, to compare: the number of options; what the network
+/// sees of the state; the five bags of cards, each after its size; and for every option
+/// what it sees, the card, the target, the score and the chance.
+///
+/// # Safety
+/// As for `mind_choose`, and `out` must have room for `room` numbers.
+#[no_mangle]
+pub unsafe extern "C" fn mind_think(
+    mind: *const Mind<'static>,
+    turn: *const Turn,
+    shop: *const Shop<'static>,
+    out: *mut f32,
+    room: usize,
+) -> i64 {
+    let (mind, turn, shop) = (&*mind, &*turn, &*shop);
+    guarded(|| {
+        let Thought {
+            view,
+            scores,
+            chances,
+            ..
+        } = mind.think(turn, shop);
+        let mut found = vec![scores.len() as f32];
+        found.extend(view.state);
+        for bag in &view.bags {
+            found.push(bag.len() as f32);
+            found.extend(bag.iter().map(|&card| card as f32));
+        }
+        for (at, row) in view.options.iter().enumerate() {
+            found.extend(row);
+            found.extend([view.cards[at] as f32, view.targets[at] as f32]);
+            found.extend([scores[at], chances[at]]);
+        }
+        if found.len() > room {
+            return NO_ROOM;
+        }
+        slice::from_raw_parts_mut(out, found.len()).copy_from_slice(&found);
+        found.len() as i64
+    })
+}
+
+/// Everyone plays with the same mind to the end of the game. Returns the number of moves.
+///
+/// # Safety
+/// `mind` must come from `mind_new`, and `game` from `game_new` or `game_copy`.
+#[no_mangle]
+pub unsafe extern "C" fn mind_finish(mind: *const Mind<'static>, game: *mut Game<'static>) -> i64 {
+    let (mind, game) = (&*mind, &mut *game);
+    guarded(|| {
+        let mut turns = vec![Turn::default(); game.seats.len()];
+        let mut count = 0;
+        loop {
+            let Some(seat) = game.waiting().next() else {
+                return count;
+            };
+            let step = mind.choose(&mut turns[seat], &game.seats[seat].shop);
+            game.play(seat, step);
+            count += 1;
+        }
     })
 }

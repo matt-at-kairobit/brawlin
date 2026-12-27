@@ -148,7 +148,7 @@ pub mod keyword {
 /// A constant bonus that a card's text gives.
 #[derive(Clone, Copy, Debug)]
 pub struct Aura {
-    tribes: Option<u32>, // everyone if none
+    pub tribes: Option<u32>, // everyone if none
     pub attack: i64,
     pub health: i64,
 }

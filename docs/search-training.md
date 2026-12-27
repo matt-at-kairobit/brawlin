@@ -85,8 +85,8 @@ critic on games it has not seen, above all in rounds 8 to 14.
 ## Order of work
 
 1. Run the benchmark on the computer with the GPUs. Done.
-2. Build the [compiled engine](fast-engine.md): fights, the shop and whole games. Done.
-   The small network that plays the moves of a search goes in next.
+2. Build the [compiled engine](fast-engine.md): fights, the shop, whole games and the small
+   network that plays the moves. Done. The search itself goes in next.
 3. Train the value network on games of the trained player, and compare it with the critic.
 4. Teach the transformer to copy the trained player, so that it does not start from nothing.
 5. Train it on search in league games, then label harder states offline.

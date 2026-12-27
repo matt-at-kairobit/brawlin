@@ -142,7 +142,7 @@ class Engine:
         if not Path(library).exists():
             raise NotBuilt(f"no engine at {library}: run cargo build --release in engine/")
         self.library = _open(library)
-        self.templates = list(catalog)
+        self.catalog, self.templates = catalog, list(catalog)
         self._numbers = {template: n for n, template in enumerate(self.templates)}
         text = table(catalog.values()).encode()
         self.cards = self.library.cards_new(text, len(text))
@@ -338,6 +338,18 @@ def _open(path: str | Path) -> ctypes.CDLL:
     library.game_apply.argtypes = game, size, size
     library.game_state.argtypes = library.game_replay.argtypes = game, numbers, size
     for function in (library.game_apply, library.game_state, library.game_replay):
+        function.restype = count
+    mind, turn, text = ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p
+    reals = ctypes.POINTER(ctypes.c_float)
+    library.mind_new.argtypes = ctypes.c_void_p, text, size, reals, *[size] * 5
+    library.turn_new.argtypes = ()
+    library.mind_new.restype = library.turn_new.restype = ctypes.c_void_p
+    for free in (library.mind_free, library.turn_free):
+        free.argtypes, free.restype = (ctypes.c_void_p,), None
+    library.mind_choose.argtypes = mind, turn, shop
+    library.mind_think.argtypes = mind, turn, shop, reals, size
+    library.mind_finish.argtypes = mind, game
+    for function in (library.mind_choose, library.mind_think, library.mind_finish):
         function.restype = count
     others = library.shop_next_round, library.shop_choices, library.shop_apply
     for function in (*readers, *others, library.shop_brawl, library.shop_speed):

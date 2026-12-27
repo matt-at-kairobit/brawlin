@@ -83,8 +83,9 @@ compares versions of the bot: see [docs/win-rate.md](docs/win-rate.md).
 
 ## The compiled engine
 
-`engine/` is the start of a much faster game engine in Rust, for fights, the shop
-and whole games. It is optional: only `fast.py`, `fast_shop.py` and `fast_game.py` use it.
+`engine/` is the start of a much faster game engine in Rust, for fights, the shop,
+whole games and the learned players. It is optional: only `fast.py`, `fast_shop.py`,
+`fast_game.py` and `fast_player.py` use it.
 With [Rust](https://rustup.rs) installed:
 
 ```powershell

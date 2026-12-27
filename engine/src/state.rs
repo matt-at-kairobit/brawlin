@@ -1,7 +1,9 @@
 //! A shop as a row of numbers, for fast_shop.py: all that it needs to go on from there.
+//! And what cards mean to players, from fast_player.py.
 
-use crate::cards::Cards;
+use crate::cards::{Aura, Cards};
 use crate::chance::Luck;
+use crate::rate::{Blessing, Change, Meaning, Own};
 use crate::shop::{Gift, Pick, Shop, Zone};
 use crate::Reader;
 
@@ -144,4 +146,54 @@ pub fn shown(shop: &Shop) -> Vec<i64> {
         out.extend([marks.movable, marks.pair, marks.triple].map(i64::from));
     }
     out
+}
+
+/// A line of `meanings` in fast_player.py.
+pub fn meaning(line: &str) -> Meaning {
+    let mut fields = line
+        .split('\t')
+        .map(|field| field.parse::<f64>().expect("a number"));
+    let mut real = || fields.next().expect("a line that ends too early");
+    let (helped, idle) = (real(), real());
+    let mut next = || real() as i64;
+    let aura = |tribes: i64, attack, health| Aura {
+        tribes: u32::try_from(tribes).ok(), // -1 for everyone
+        attack,
+        health,
+    };
+    let needs = next() as u32;
+    let (kind, tribes, attack, health, percent) = (next(), next(), next(), next(), next());
+    let blessing = (kind != 0).then(|| Blessing {
+        all: kind == 1,
+        bonus: aura(tribes, attack, health),
+        worth: percent as f64 / 100.0,
+    });
+    let (transforms, changes, levels, wanted) = (next() != 0, next() != 0, next(), next());
+    let extra = (next(), next());
+    let change = Change {
+        levels,
+        tribes: wanted as u32,
+        extra,
+    };
+    let own = match (next(), next(), next()) {
+        (0, ..) => Own::Nothing,
+        (1, ..) => Own::Everything,
+        (2, attack, health) => Own::IfHurt(attack, health),
+        (3, attack, health) => Own::ForTreasures(attack, health),
+        (other, ..) => panic!("no such bonus: {other}"),
+    };
+    let (whom, points) = (next(), next());
+    Meaning {
+        helped,
+        idle,
+        needs,
+        blessing,
+        transforms,
+        change: changes.then_some(change),
+        own,
+        other_support: (aura(whom, 0, 0), points as f64),
+        double_slay: next() != 0,
+        fragile: next() != 0,
+        number: next() as usize,
+    }
 }

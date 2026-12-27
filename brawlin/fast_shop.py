@@ -49,15 +49,15 @@ class FastShop:
         """With `numbers`, it goes on from a state instead."""
         self.engine, self._library = engine, engine.library
         if numbers is None:
-            self._shop = self._library.shop_new(
+            self.pointer = self._library.shop_new(
                 engine.cards, engine.number(hero), health, seed & MASK
             )
         else:
             row = (ctypes.c_int64 * len(numbers))(*numbers)
-            self._shop = self._library.shop_load(
+            self.pointer = self._library.shop_load(
                 engine.cards, row, len(row), seed & MASK
             )
-        if not self._shop:
+        if not self.pointer:
             raise RuntimeError(PROBLEMS[-1])
 
     @classmethod
@@ -65,14 +65,14 @@ class FastShop:
         """That of a player in a FastGame, only to look at."""
         shop = cls.__new__(cls)
         shop.engine, shop._library, shop._game = engine, engine.library, game
-        shop._shop = engine.library.game_shop(game.pointer, seat)
-        if not shop._shop:
+        shop.pointer = engine.library.game_shop(game.pointer, seat)
+        if not shop.pointer:
             raise IndexError("no such player")
         return shop
 
     def __del__(self):
-        if getattr(self, "_shop", None) and not hasattr(self, "_game"):
-            self._library.shop_free(self._shop)
+        if getattr(self, "pointer", None) and not hasattr(self, "_game"):
+            self._library.shop_free(self.pointer)
 
     @property
     def done(self) -> bool:
@@ -81,15 +81,15 @@ class FastShop:
     @property
     def choices(self) -> int:
         """That chance made."""
-        return self._library.shop_choices(self._shop)
+        return self._library.shop_choices(self.pointer)
 
     def next_round(self) -> None:
         self._own()
-        checked(self._library.shop_next_round(self._shop))
+        checked(self._library.shop_next_round(self.pointer))
 
     def apply(self, move: int) -> None:
         self._own()
-        checked(self._library.shop_apply(self._shop, move))
+        checked(self._library.shop_apply(self.pointer, move))
 
     def state(self) -> list[int]:
         """All that lasts, as `write` in state.rs lays it out."""
@@ -109,7 +109,7 @@ class FastShop:
         self._own()
         other._own()
         out = (ctypes.c_int64 * 3)()
-        checked(self._library.shop_brawl(self._shop, other._shop, seed & MASK, out))
+        checked(self._library.shop_brawl(self.pointer, other.pointer, seed & MASK, out))
         return Result(None if out[0] < 0 else out[0], out[1], out[2])
 
     def _own(self) -> None:
@@ -117,7 +117,7 @@ class FastShop:
             raise RuntimeError("this shop belongs to a game: move there")
 
     def _read(self, function) -> list[int]:
-        return read(function, self._shop)
+        return read(function, self.pointer)
 
 
 class SameLuckShop(Shop):
