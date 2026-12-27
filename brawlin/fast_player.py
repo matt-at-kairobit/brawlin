@@ -18,7 +18,7 @@ import numpy as np
 from . import evaluate
 from .catalog import KEYWORDS, CardParams
 from .evaluate import BRAWL_ONLY, Evaluator, Unit, plain_text, tribes_needed
-from .fast import NO_ROOM, PROBLEMS, TRIBES, Engine, tribes
+from .fast import MASK, NO_ROOM, PROBLEMS, TRIBES, Engine, tribes
 from .fast_game import FastGame
 from .fast_shop import FastShop, checked
 from .learned import BAGS, KINDS, NOTHING, Model, View
@@ -67,6 +67,13 @@ class Mind:
     def finish(self, game: FastGame) -> int:
         """Plays for everyone to the end. Returns the number of moves."""
         return checked(self._library.mind_finish(self.pointer, game.pointer))
+
+    def play_round(self, game: FastGame, loose: int = 0, seed: int = 0) -> int:
+        """Plays for everyone until the next round. `loose` decisions of a thousand are
+        left to chance, by how likely it finds each option. Returns the number of moves."""
+        return checked(
+            self._library.mind_round(self.pointer, game.pointer, loose, seed & MASK)
+        )
 
 
 class Turn:

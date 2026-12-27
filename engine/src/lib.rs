@@ -687,6 +687,42 @@ pub unsafe extern "C" fn mind_finish(mind: *const Mind<'static>, game: *mut Game
     })
 }
 
+/// Everyone plays with the same mind until the next round, or the end of the game. `loose`
+/// decisions of a thousand are left to chance, by how likely the mind finds each option.
+/// Returns the number of moves.
+///
+/// # Safety
+/// As for `mind_finish`.
+#[no_mangle]
+pub unsafe extern "C" fn mind_round(
+    mind: *const Mind<'static>,
+    game: *mut Game<'static>,
+    loose: usize,
+    seed: u64,
+) -> i64 {
+    let (mind, game) = (&*mind, &mut *game);
+    guarded(|| {
+        // Nothing is remembered from an earlier round.
+        let mut turns = vec![Turn::default(); game.seats.len()];
+        let mut luck = Luck::new(Chance::Seed(seed));
+        let (round, mut count) = (game.round, 0);
+        while game.round == round {
+            let Some(seat) = game.waiting().next() else {
+                break;
+            };
+            let (turn, shop) = (&mut turns[seat], &game.seats[seat].shop);
+            let step = if !turn.is_ending(shop) && luck.pick(1000) < loose {
+                mind.wander(turn, shop, &mut luck)
+            } else {
+                mind.choose(turn, shop)
+            };
+            game.play(seat, step);
+            count += 1;
+        }
+        count
+    })
+}
+
 /// A search: `judge` has the weights of the judge, one table after the other, with `wide`
 /// numbers in a layer. `boards` has the number of rounds, how many boards each has, and
 /// then the boards as in `fight_run`, one side each; `ends` is what going out in each round

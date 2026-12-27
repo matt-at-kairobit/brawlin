@@ -3,7 +3,7 @@
 The plan follows [the report on Slay the Spire](https://github.com/StS-Apotheosis/Apotheosis):
 a transformer picks moves, a search in the engine finds better ones, and the network is
 trained towards those. This page has the measurements so far and the design. The
-benchmark and the fights of the compiled engine are built.
+benchmark, the compiled engine and the training of the value network are built.
 
 ## What it costs with the engine we have
 
@@ -27,7 +27,8 @@ million searched decisions *per update*. With this engine that would take the Li
 ## What the GPUs can do
 
 The Linux computer has two RTX 3060 cards with 12 GB each. One of them, with a transformer of
-9.9M parameters and 48 tokens (PyTorch 2.16, untuned):
+9.9M parameters and 48 tokens (PyTorch 2.16, untuned; positions at the start of a round turned
+out to have about 15, so it should be faster):
 
 | Batch | States a second to play | When learning |
 |---|---|---|
@@ -95,8 +96,9 @@ can know, one token for each thing:
 | Each option | What it does, and which of the tokens above it is about: the card and its target |
 
 "Which card" is a learned vector of its own for each card, next to what its text means.
-Equal cards stay separate tokens. A test has to show it: from the tokens the state must be
-rebuilt exactly, for every position of recorded and league games.
+Equal cards stay separate tokens. A test shows it: from the tokens the state is rebuilt exactly,
+for every position of recorded and league games. This is [built](value.md), all but the tokens
+for options, which only the transformer that picks moves needs.
 
 The search can hand over the full positions where its lines end (`Search.ends`), not only the
 summary that the present critic gets.
@@ -112,7 +114,8 @@ critic on games it has not seen, above all in rounds 8 to 14.
 1. Run the benchmark on the computer with the GPUs. Done.
 2. Build the [compiled engine](fast-engine.md): fights, the shop, whole games and the small
    network that plays the moves, and the search. Done.
-3. Train the value network on games of the trained player, and compare it with the critic.
+3. Train the [value network](value.md) on games of the trained player, and compare it with the
+   critic. The tokens and the training are built; it still has to be trained on the GPU.
 4. Teach the transformer to copy the trained player, so that it does not start from nothing.
 5. Train it on search in league games, then label harder states offline.
 6. Compare it with `trained`, `royals` and `shop` in at least 300 league games.

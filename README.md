@@ -92,7 +92,8 @@ With [Rust](https://rustup.rs) installed:
 cargo build --release --manifest-path engine/Cargo.toml
 ```
 
-See [docs/fast-engine.md](docs/fast-engine.md).
+See [docs/fast-engine.md](docs/fast-engine.md). `python -m brawlin value` uses it to teach a
+network what positions are worth: see [docs/value.md](docs/value.md).
 
 ## Game logs
 

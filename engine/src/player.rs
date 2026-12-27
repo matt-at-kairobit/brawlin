@@ -2,6 +2,7 @@
 //! sensible way to go on with a small network, and follows rules for where cards stand.
 
 use crate::cards::{keyword, tribe, Cards, Kind};
+use crate::chance::Luck;
 use crate::fight::SLOTS;
 use crate::places::{arrange, Standing};
 use crate::rate::{Around, Meaning, Rate, Unit};
@@ -329,6 +330,19 @@ impl<'a> Mind<'a> {
         let thought = self.think(turn, shop);
         let best = thought.favourite();
         self.take(turn, shop, &thought.choices[best])
+    }
+
+    /// Any option, by chance: the likelier it finds one, the more often.
+    pub fn wander(&self, turn: &mut Turn, shop: &Shop, luck: &mut Luck) -> Move {
+        const PARTS: usize = 1 << 24;
+        let thought = self.think(turn, shop);
+        let mut left = luck.pick(PARTS) as f32 / PARTS as f32;
+        let found = thought.chances.iter().position(|chance| {
+            left -= chance;
+            left < 0.0
+        });
+        let chosen = found.unwrap_or_else(|| thought.favourite());
+        self.take(turn, shop, &thought.choices[chosen])
     }
 
     /// The move for a choice, which the turn then remembers.

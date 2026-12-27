@@ -1,7 +1,7 @@
 """python -m brawlin <command>
 
 catalog <sharedassets1.assets> | log <capture, recording or bot log>
-login | play | stats | league | learn | train
+login | play | stats | league | learn | train | value
 """
 
 import argparse
@@ -13,6 +13,7 @@ from pathlib import Path
 from . import catalog, harness, league, login, session, stats
 from .bot import BOTS, NotPractice, Stuck
 from .client import GameClient
+from .fast import NotBuilt
 from .gamelog import GameLog
 from .journal import Journal
 
@@ -62,6 +63,17 @@ def main() -> int:
     practice.add_argument(
         "--out", default=str(Path(__file__).with_name("trained.npz"))
     )
+    worth = commands.add_parser("value", help="teach a network what positions are worth")
+    worth.add_argument("--hours", type=float, default=8, help="in all, with earlier runs")
+    worth.add_argument("--device", default="cpu", help="cuda:0 for the first GPU")
+    worth.add_argument("--width", type=int, default=320)
+    worth.add_argument("--layers", type=int, default=8)
+    worth.add_argument("--workers", type=int, default=league.WORKERS)
+    worth.add_argument("--batch", type=int, default=1024)
+    worth.add_argument("--keep", type=float, default=0.5, help="share of each game")
+    worth.add_argument("--check-games", type=int, default=1000)
+    worth.add_argument("--cards", default="data/cards.json")
+    worth.add_argument("--out", default="data/value.pt")
     sign_in = commands.add_parser("login", help="sign the bot's account in, once")
     for command in (play, sign_in):
         command.add_argument("--account", default=ACCOUNT, help="login token file")
@@ -85,6 +97,8 @@ def main() -> int:
         return _learn(args)
     if args.command == "train":
         return _train(args)
+    if args.command == "value":
+        return _value(args)
 
     known = catalog.load(args.cards) if Path(args.cards).exists() else {}
     if not known:
@@ -240,6 +254,36 @@ def _train(args: argparse.Namespace) -> int:
     train.Trainer.load(args.progress).player().save(args.out)
     print(f"Saved in {args.out}")
     return 0
+
+
+def _value(args: argparse.Namespace) -> int:
+    try:
+        from . import value
+    except ImportError as error:
+        print(f"The value network needs numpy and torch: {error}", file=sys.stderr)
+        return 1
+    if not Path(args.cards).exists():
+        print("No card catalog; run the catalog command first.", file=sys.stderr)
+        return 1
+    try:
+        for now in value.train(
+            args.cards, args.out, args.hours, args.workers, args.device,
+            value.Size(args.width, args.layers), check_games=args.check_games,
+            batch=args.batch, keep=args.keep,
+        ):  # fmt: skip
+            print(", ".join(f"{k} {_short(v)}" for k, v in now.items()), flush=True)
+    except (NotBuilt, ValueError, RuntimeError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Stopped. It goes on from the last check next time.", file=sys.stderr)
+    return 0
+
+
+def _short(value) -> str:
+    if isinstance(value, dict):
+        return " ".join(f"{name}: {number:.3f}" for name, number in value.items())
+    return str(value)
 
 
 if __name__ == "__main__":

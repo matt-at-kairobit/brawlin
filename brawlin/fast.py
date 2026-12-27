@@ -355,6 +355,7 @@ def _open(path: str | Path) -> ctypes.CDLL:
     library.turn_is_ending.restype = count
     library.mind_think.argtypes = mind, turn, shop, reals, size
     library.mind_finish.argtypes = mind, game
+    library.mind_round.argtypes, library.mind_round.restype = (mind, game, size, seed), count
     for function in (library.mind_choose, library.mind_think, library.mind_finish):
         function.restype = count
     search, exact = ctypes.c_void_p, ctypes.POINTER(ctypes.c_double)
