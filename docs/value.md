@@ -109,4 +109,13 @@ to 3 options, 16 worlds for each. Every game is played twice with the seats swap
 is how much better the first side ends on average, and `margin` is how far chance may have moved
 that. `trained` is a side that does not search. `--first` starts with other games.
 
-Not measured yet.
+Yes. In 400 games (200 pairs) with the network of the first long training, none failed:
+
+| | Network against critic |
+|---|---|
+| Places ahead | **0.715 ± 0.147** |
+| Share of the wins (0.5 is even) | 0.625 |
+| Decisions changed by the search | 22.4% against 22.7% |
+
+Both sides change the player's choice about as often, so the gain comes from choosing better, not
+from choosing differently more often. The network did not know the moves left yet.

@@ -1,0 +1,372 @@
+"""Many games at once, by players of every kind, for a network that is asked by all of
+them together.
+
+    prepare("data/cards.json", {"player": "data/player.pt"}, "cuda:0")   # in each process
+    done = play([Match(seed, ["searcher"] * 5 + ["trained"] * 3) for seed in range(8)])
+
+Kinds of players:
+    trained      the small network that is in the engine
+    critic       trained, with a search judged by the critic, by the rule of ahead.py
+    network      the same, judged by the value network
+    player       the large network of player.py, without a search
+    searcher     the player with a search, judged by itself: what it learns from
+
+`play` can keep decisions to learn from. Needs torch only for the last three.
+See docs/player.md.
+"""
+
+import random
+from collections.abc import Generator, Sequence
+from dataclasses import dataclass, field, fields
+from pathlib import Path
+
+import numpy as np
+
+from . import catalog
+from .fast import Engine
+from .fast_game import FastGame
+from .fast_player import Mind, Turn
+from .fast_search import Search
+from .learned import KINDS, TRAINED, shipped
+from .tokens import Tokens, about, tokens
+from .value_games import LOOSE, Positions
+
+SIDES = "trained", "critic", "network", "player", "searcher"
+SEATS = 8
+LEAST = 0.08  # as in ahead.py: how likely an option must be to be tried
+MOST = 3
+WORLDS = 16
+
+# For the search of `searcher`, which gives a chance to every option.
+TRIED = 6  # options, the likeliest
+LIKELY = 0.02  # none less likely, but for one by chance
+TRIES = 4  # worlds
+BETA = 50.0  # how much a better value counts: measured, see docs/player.md
+SEARCHED = 0.5  # of the decisions; for the others it plays without
+
+_mind = _search = None  # in each process
+_nets: dict = {}  # "network" and "player": who to ask
+
+
+@dataclass(frozen=True)
+class Decisions:
+    """Many decisions. `options` has the rows of tokens.about for all, one decision after
+    the other, and `chances` what is to be learned for each."""
+
+    positions: Positions
+    options: np.ndarray
+    counts: np.ndarray  # of the options of each
+    chances: np.ndarray
+
+    def __len__(self) -> int:
+        return len(self.counts)
+
+    def take(self, chosen: np.ndarray) -> "Decisions":
+        counts = self.counts[chosen]
+        starts = (np.cumsum(self.counts) - self.counts)[chosen]
+        within = np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
+        rows = np.repeat(starts, counts) + within
+        return Decisions(
+            self.positions.take(chosen), self.options[rows], counts, self.chances[rows]
+        )
+
+    @classmethod
+    def of(cls, seen: Sequence[Tokens], options, chances=None) -> "Decisions":
+        counts = np.array([len(rows) for rows in options])
+        if chances is None:
+            chances = [np.zeros(count, np.float32) for count in counts]
+        return cls(
+            Positions.of(seen), np.concatenate(options), counts, np.concatenate(chances)
+        )
+
+    @classmethod
+    def joined(cls, parts: Sequence["Decisions"]) -> "Decisions":
+        rest = [
+            np.concatenate([getattr(part, name.name) for part in parts])
+            for name in fields(cls)[1:]
+        ]
+        return cls(Positions.joined([part.positions for part in parts]), *rest)
+
+
+@dataclass
+class Match:
+    """A game to play, and what became of it."""
+
+    seed: int
+    sides: Sequence[str]
+    standing: tuple[int, ...] = ()  # seats, best first; empty if the engine gave up
+    looked: dict[str, int] = field(default_factory=dict)  # decisions searched, by side
+    changed: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def places(self) -> np.ndarray:
+        """Of each seat, from 1."""
+        found = np.empty(len(self.sides), int)
+        found[list(self.standing)] = np.arange(1, len(self.sides) + 1)
+        return found
+
+
+@dataclass(frozen=True)
+class Record:
+    """Which decisions to keep: a share of those of `side`. A searcher keeps only what
+    it searched."""
+
+    side: str
+    keep: float = 1.0
+
+
+def prepare(cards: str | Path, networks: dict[str, str | Path], device: str) -> None:
+    """`networks` has files for "network" (value.py) and "player" (player.py)."""
+    global _mind, _search
+    engine = Engine(catalog.load(cards))
+    _mind, _search = Mind(engine, shipped(TRAINED)), Search(engine)
+    _nets.clear()
+    if networks:
+        import torch
+
+        torch.set_num_threads(1)  # there are many processes
+    if path := networks.get("network"):
+        from .value import Judge
+
+        _nets["network"] = Judge.load(path, engine, device)
+    if path := networks.get("player"):
+        from .player import Player
+
+        _nets["player"] = Player.load(path, engine, device)
+
+
+def best_kind(options: np.ndarray, chances: np.ndarray) -> int:
+    """The likeliest of the likeliest kind, as `favourite` in learned.py."""
+    kinds = options[:, 0]
+    kind = np.bincount(kinds, chances, len(KINDS)).argmax()
+    return int(np.where(kinds == kind, chances, -1).argmax())
+
+
+def chosen(values: np.ndarray) -> int:
+    """The row to play, by the rule of ahead.py: another than the first has to be better
+    by more than chance explains."""
+    ahead = values - values[0]
+    lead, best = 0.0, 0
+    certain = ahead.std(axis=1, ddof=1) / ahead.shape[1] ** 0.5
+    for n in range(1, len(values)):
+        if ahead[n].mean() > max(certain[n], lead):
+            best, lead = n, ahead[n].mean()
+    return best
+
+
+def improved(
+    chances: np.ndarray, tried: Sequence[int], values: np.ndarray, beta: float = BETA
+) -> np.ndarray:
+    """New chances: each times exp(beta x value). Options that were not tried count as
+    average, so together they stay about as likely as they were."""
+    tried = np.asarray(tried)
+    worth = values.mean(axis=1)
+    before = np.maximum(chances[tried], LIKELY)  # so that a good surprise can grow
+    middle = np.average(worth, weights=before)
+    raised = beta * (worth - middle)
+    top = max(raised.max(), 0.0)
+    new = chances * np.exp(-top)
+    new[tried] = before * np.exp(raised - top)
+    return new / new.sum()
+
+
+def tries(chances: np.ndarray, first: int, rng: random.Random) -> list[int]:
+    """What a searcher looks at: the likeliest, and one of the others by chance."""
+    order = [int(n) for n in np.argsort(-chances) if n != first]
+    likely = [n for n in order if chances[n] >= LIKELY][: TRIED - 1]
+    others = [n for n in order if n not in likely]
+    return [first, *likely, *rng.sample(others, min(1, len(others)))]
+
+
+# Playing. Players are generators: they yield what they ask a network, and are sent the
+# answer. Everyone goes on until they need one, and then all are asked at once.
+
+
+@dataclass
+class _Going:
+    match: Match
+    game: FastGame
+    turns: list[Turn]
+    luck: list[random.Random]
+    players: dict[int, Generator] = field(default_factory=dict)  # by seat, this round
+    kept: list[tuple] = field(default_factory=list)
+
+
+def _round(going: _Going, seat: int, record: Record | None, loose: int) -> Generator:
+    game, turn, rng = going.game, going.turns[seat], going.luck[seat]
+    side = going.match.sides[seat]
+    shop, round = game.shop(seat), game.table().round
+    keep = record.keep if record and record.side == side else 0
+    while True:
+        if turn.ending(shop):
+            move = turn.choose(shop)
+        else:
+            row, target = yield from _decided(going, seat, side, turn, shop, rng, keep)
+            if loose and rng.randrange(1000) < loose:
+                row = rng.choices(range(len(target)), target)[0]
+            move = turn.take(shop, row)
+        game.apply(seat, move)
+        table = game.table()
+        if table.over or table.round != round or table.seats[seat].ready:
+            return
+
+
+def _decided(going, seat, side, turn, shop, rng, keep) -> Generator:
+    """The option to play, by its row, and the chances of all."""
+    match, seen, rows = going.match, None, None
+    if side in ("player", "searcher"):
+        rows = turn.options(shop)
+        if len(rows) == 1:
+            return 0, [1.0]
+        seen = tokens(shop.state(), shop.shown(), _mind.engine)
+        rows = about(rows, seen)
+        chances = yield "player", (seen, rows)
+        first = best_kind(rows, chances)
+        if side == "player" or rng.random() >= SEARCHED:
+            return first, chances
+        tried = tries(chances, first, rng)
+        values = yield from _tried(turn, shop, rng, TRIES, tried, "player")
+        chances = improved(chances, tried, values)
+        best = best_kind(rows, chances)
+    else:
+        thought = turn.think(shop)
+        chances, kinds = thought.chances, thought.view.options[:, : len(KINDS)]
+        first = best = best_kind(kinds.argmax(1)[:, None], chances)
+        if side != "trained":
+            order = map(int, np.argsort(-chances))
+            others = [n for n in order if n != first and chances[n] >= LEAST]
+            tried = [first, *others[: MOST - 1]]
+            if len(tried) > 1:
+                judge = None if side == "critic" else "network"
+                found = yield from _tried(turn, shop, rng, WORLDS, tried, judge)
+                best = tried[chosen(found)]
+    if side != "trained" and len(tried) > 1:
+        match.looked[side] = match.looked.get(side, 0) + 1
+        match.changed[side] = match.changed.get(side, 0) + (best != first)
+    if len(chances) > 1 and keep and (keep >= 1 or rng.random() < keep):
+        if seen is None:
+            seen = tokens(shop.state(), shop.shown(), _mind.engine)
+            rows = about(turn.options(shop), seen)
+        going.kept.append((seat, seen, rows, np.asarray(chances, np.float32)))
+    return best, chances
+
+
+def _tried(turn, shop, rng, count, tried, judge) -> Generator:
+    """The value of these options in each of `count` worlds."""
+    worlds = [rng.getrandbits(64) for _ in range(count)]
+    if judge is None:  # the critic, which is in the engine
+        return _search.values(turn, shop, worlds, tried)
+    ends = _search.ends(turn, shop, worlds, tried)
+    flat = [end for row in ends for end in row]
+    # A number is what being knocked out is worth.
+    alive = [n for n, end in enumerate(flat) if not isinstance(end, float)]
+    values = np.array([end if isinstance(end, float) else 0.0 for end in flat])
+    if alive:
+        shops = [flat[n] for n in alive]
+        seen = [tokens(end.state(), end.shown(), _mind.engine) for end in shops]
+        values[alive] = yield f"judge {judge}", seen
+    return values.reshape(len(tried), -1)
+
+
+def play(
+    matches: Sequence[Match], record: Record | None = None, loose: int = 0
+) -> Decisions | None:
+    """Plays them all to the end, and fills them in. Returns the decisions to learn from.
+    `loose` choices of a thousand are left to chance, by how likely each option is."""
+    active = [
+        _Going(
+            match, FastGame(_mind.engine, match.seed),
+            [Turn(_mind) for _ in match.sides],
+            [random.Random(f"{match.seed} {seat}") for seat in range(len(match.sides))],
+        )
+        for match in matches
+    ]  # fmt: skip
+    kept = []
+    answers: dict[tuple[int, int], object] = {}
+    while active:
+        asked: dict[str, list] = {}
+        for going in list(active):
+            try:
+                _go_on(going, answers, asked, record, loose)
+            except RuntimeError:  # of the engine, about a rule it does not manage
+                active.remove(going)
+                continue
+            if not going.players:  # the game is over
+                active.remove(going)
+                going.match.standing = going.game.standing
+                if going.kept:
+                    kept.append(_kept(going))
+        answers = _answers(asked)
+    return Decisions.joined(kept) if kept else None
+
+
+def _go_on(going: _Going, answers: dict, asked: dict, record, loose: int) -> None:
+    """Until everyone in this game waits for an answer, or it is over."""
+    game, players = going.game, going.players
+    mine = []
+    while True:
+        if not players:
+            for seat in game.waiting:
+                players[seat] = _round(going, seat, record, loose)
+        if not players:
+            return
+        for seat, player in list(players.items()):
+            if any(seat == other for other, _, _ in mine):
+                continue
+            try:
+                kind, what = player.send(answers.pop((id(going), seat), None))
+                mine.append((seat, kind, what))
+            except StopIteration:
+                del players[seat]
+        if players:
+            break
+    for seat, kind, what in mine:
+        asked.setdefault(kind, []).append(((id(going), seat), what))
+
+
+def _answers(asked: dict[str, list]) -> dict:
+    found = {}
+    for kind, questions in asked.items():
+        keys, what = zip(*questions, strict=True)
+        if kind == "player":
+            seen, rows = zip(*what, strict=True)
+            answers = _nets["player"].decide(Decisions.of(seen, rows))
+            found |= dict(zip(keys, answers, strict=True))
+        else:
+            judge = _nets[kind.removeprefix("judge ")]
+            values = judge.values([one for part in what for one in part])
+            cuts = np.cumsum([len(part) for part in what])[:-1]
+            found |= dict(zip(keys, np.split(values, cuts), strict=True))
+    return found
+
+
+def _kept(going: _Going) -> Decisions:
+    seats, seen, rows, chances = zip(*going.kept, strict=True)
+    found = Decisions.of(seen, rows, chances)
+    positions = found.positions
+    places = going.match.places[list(seats)]
+    games = np.full(len(seats), going.match.seed)
+    positions = Positions(
+        positions.player, positions.things, positions.counts, places, games,
+        positions.critic.astype(np.float32),
+    )  # fmt: skip
+    return Decisions(positions, found.options, found.counts, found.chances)
+
+
+# Games to learn from
+
+
+def copying(seeds: Sequence[int], keep: float) -> tuple[Decisions | None, list[Match]]:
+    """The trained player on every seat."""
+    matches = [Match(seed, ["trained"] * SEATS) for seed in seeds]
+    return play(matches, Record("trained", keep), LOOSE), matches
+
+
+def improving(
+    seeds: Sequence[int], cast: Sequence[str]
+) -> tuple[Decisions | None, list[Match]]:
+    """The player learns from its own search, against those of `cast` who do not."""
+    matches = [
+        Match(seed, random.Random(seed).sample(list(cast), len(cast))) for seed in seeds
+    ]
+    return play(matches, Record("searcher"), 0), matches

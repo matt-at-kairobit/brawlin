@@ -53,6 +53,7 @@ ZONES = {
     Zone.CHARACTER: "board", Zone.HAND: "hand", Zone.SHOP: "shop",
     Zone.TREASURE: "treasure",
 }  # fmt: skip
+PICK = 8  # among KINDS in learned.py, which are the kinds of options
 ITEM = (
     "slot", "attack", "health", "brawl attack", "brawl health", "won attack",
     "won health", "price", "counter", "tribes", "new",
@@ -130,6 +131,24 @@ def tokens(
         np.array(player, np.int32),
         np.array(things, np.int32).reshape(-1, len(THING)),
     )
+
+
+def about(options: Sequence[Sequence[int]], seen: Tokens) -> np.ndarray:
+    """What Turn.options tells, with the cards as rows of `seen.things`, from 1, and 0 for
+    none. So an option is about one card, also if there are equal ones."""
+    kinds = seen.things[:, 0]
+    on_table = np.isin(kinds, [KINDS.index(kind) for kind in ZONES.values()])
+    table, picks = (
+        int(found.argmax()) + 1 if found.any() else 0
+        for found in (on_table, kinds == KINDS.index("pick"))
+    )
+    rows = np.array(options, np.int32).reshape(-1, 3)
+    kind, card, target = rows.T
+    first = np.where(kind == PICK, picks, table)
+    return np.stack(
+        [kind, np.where(card < 0, 0, first + card), np.where(target < 0, 0, table + target)],
+        axis=1,
+    ).astype(np.int32)
 
 
 def rebuilt(seen: Tokens, engine: Engine) -> list[int]:

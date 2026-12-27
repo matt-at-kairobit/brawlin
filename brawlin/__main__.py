@@ -1,7 +1,7 @@
 """python -m brawlin <command>
 
 catalog <sharedassets1.assets> | log <capture, recording or bot log>
-login | play | stats | league | learn | train | value | duel
+login | play | stats | league | learn | train | value | player | duel
 """
 
 import argparse
@@ -74,8 +74,20 @@ def main() -> int:
     worth.add_argument("--check-games", type=int, default=1000)
     worth.add_argument("--cards", default="data/cards.json")
     worth.add_argument("--out", default="data/value.pt")
-    test = commands.add_parser("duel", help="compare two judges for the search")
-    test.add_argument("one", nargs="?", default="network", help="network, critic, trained")
+    pupil = commands.add_parser("player", help="teach the large player")
+    pupil.add_argument("stage", choices=("copy", "improve"))
+    pupil.add_argument("--hours", type=float, default=1, help="with earlier runs of it")
+    pupil.add_argument("--device", default="cpu", help="cuda:0 for the first GPU")
+    pupil.add_argument("--actors", default="", help="for the games: cuda:0,cuda:1")
+    pupil.add_argument("--workers", type=int, default=league.WORKERS)
+    pupil.add_argument("--batch", type=int, default=1024)
+    pupil.add_argument("--check-games", type=int, default=400)
+    pupil.add_argument("--cards", default="data/cards.json")
+    pupil.add_argument("--start", default="data/value.pt", help="a value network")
+    pupil.add_argument("--out", default="data/player.pt")
+    test = commands.add_parser("duel", help="compare two ways to play")
+    sides = "searcher, player, network, critic or trained"
+    test.add_argument("one", nargs="?", default="network", help=sides)
     test.add_argument("other", nargs="?", default="critic")
     test.add_argument("--games", type=int, default=400)
     test.add_argument("--first", type=int, default=0, help="for games not played before")
@@ -83,6 +95,7 @@ def main() -> int:
     test.add_argument("--workers", type=int, default=league.WORKERS)
     test.add_argument("--cards", default="data/cards.json")
     test.add_argument("--network", default="data/value.pt")
+    test.add_argument("--player", default="data/player.pt")
     sign_in = commands.add_parser("login", help="sign the bot's account in, once")
     for command in (play, sign_in):
         command.add_argument("--account", default=ACCOUNT, help="login token file")
@@ -108,6 +121,8 @@ def main() -> int:
         return _train(args)
     if args.command == "value":
         return _value(args)
+    if args.command == "player":
+        return _player(args)
     if args.command == "duel":
         return _duel(args)
 
@@ -291,13 +306,32 @@ def _value(args: argparse.Namespace) -> int:
     return 0
 
 
+def _player(args: argparse.Namespace) -> int:
+    try:
+        from . import player_training
+
+        for now in player_training.train(
+            args.stage, args.cards, args.out, args.hours, args.workers, args.device,
+            [name for name in args.actors.split(",") if name], args.start,
+            batch=args.batch, check_games=args.check_games,
+        ):  # fmt: skip
+            print(", ".join(f"{k} {_short(v)}" for k, v in now.items()), flush=True)
+    except (ImportError, OSError, NotBuilt, ValueError, RuntimeError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Stopped. It goes on from the last report next time.", file=sys.stderr)
+    return 0
+
+
 def _duel(args: argparse.Namespace) -> int:
     try:
         from . import duel
 
         for now in duel.duel(
-            args.one, args.other, args.games, args.cards, args.network, args.device,
-            args.workers, args.first,
+            args.one, args.other, args.games, args.cards,
+            {"network": args.network, "player": args.player},
+            args.device, args.workers, args.first,
         ):  # fmt: skip
             line = ", ".join(f"{name} {_short(value)}" for name, value in now.items())
             print(f"{args.one} against {args.other}: {line}", flush=True)

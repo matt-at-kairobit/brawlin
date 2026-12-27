@@ -18,7 +18,7 @@ use cards::Cards;
 use chance::{Chance, Luck};
 use fight::{Fight, Fighter, InHand, Outcome, Side, SLOTS};
 use game::Game;
-use player::{Mind, Sizes, Thought, Turn};
+use player::{Mind, Sizes, Thought, Turn, Way};
 use search::{End, Judge, Rival, Rivals, Search};
 use shop::{brawl, Act, Move, Shop};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -613,6 +613,38 @@ pub unsafe extern "C" fn mind_take(
     guarded(|| {
         let choices = mind.think(turn, shop).choices;
         number(shop, mind.take(turn, shop, &choices[option]))
+    })
+}
+
+/// What every option of `mind_think` is about: the way, then the places on the table of its
+/// card and of its target, or -1. For a pick, the card is the number of what is offered.
+///
+/// # Safety
+/// As for `mind_choose`, and `out` must have room for `room` numbers.
+#[no_mangle]
+pub unsafe extern "C" fn mind_options(
+    mind: *const Mind<'static>,
+    turn: *const Turn,
+    shop: *const Shop<'static>,
+    out: *mut i64,
+    room: usize,
+) -> i64 {
+    let (mind, turn, shop) = (&*mind, &*turn, &*shop);
+    guarded(|| {
+        let place = |id| {
+            let at = shop.items.iter().position(|item| item.id == id);
+            at.map_or(-1, |at| at as i64)
+        };
+        let mut found = vec![];
+        for choice in mind.think(turn, shop).choices {
+            let [card, target] = choice.about().map(|id| id.map_or(-1, place));
+            let card = match choice.way {
+                Way::Pick => choice.step.item as i64,
+                _ => card,
+            };
+            found.extend([choice.way as i64, card, target]);
+        }
+        hand_over(&found, out, room)
     })
 }
 

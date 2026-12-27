@@ -20,7 +20,7 @@ from .catalog import KEYWORDS, CardParams
 from .evaluate import BRAWL_ONLY, Evaluator, Unit, plain_text, tribes_needed
 from .fast import MASK, NO_ROOM, PROBLEMS, TRIBES, Engine, tribes
 from .fast_game import FastGame
-from .fast_shop import FastShop, checked
+from .fast_shop import FastShop, checked, read
 from .learned import BAGS, KINDS, NOTHING, Model, View
 from .learned import TRIBES as SHOWN_TRIBES
 from .positions import DOUBLE_SLAY, FRAGILE, OTHER_SUPPORT
@@ -102,6 +102,18 @@ class Turn:
     def ending(self, shop: FastShop) -> bool:
         """It has decided to end the turn: `choose` puts everyone in their place."""
         return bool(self._library.turn_is_ending(self.pointer, shop.pointer))
+
+    def options(self, shop: FastShop) -> list[tuple[int, int, int]]:
+        """What each option of `think` is about: its kind (of KINDS in learned.py), and
+        its card and target by their place on the table, or -1. The card of a pick is
+        the number of what is offered."""
+        found = read(
+            lambda pointer, out, room: self._library.mind_options(
+                self.mind.pointer, self.pointer, pointer, out, room
+            ),
+            shop.pointer,
+        )
+        return list(zip(found[::3], found[1::3], found[2::3], strict=True))
 
     def think(self, shop: FastShop) -> Thought:
         """What it would choose from, without the end of the turn."""

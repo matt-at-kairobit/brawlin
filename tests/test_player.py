@@ -1,0 +1,319 @@
+import random
+import tempfile
+import unittest
+from pathlib import Path
+from statistics import mean, stdev
+from unittest import mock
+
+from brawlin import catalog
+from brawlin.fast import LIBRARY, Engine
+from tests.test_capture import CATALOG as CARDS
+
+try:
+    import numpy as np
+
+    from brawlin import self_play
+    from brawlin.fast_game import FastGame
+    from brawlin.fast_player import Turn
+    from brawlin.learned import KINDS, TRAINED, favourite, shipped
+    from brawlin.self_play import Decisions, Match, Record
+    from brawlin.tokens import AT, about, tokens
+except ImportError:
+    np = None
+try:
+    import torch
+
+    from brawlin import player_training
+    from brawlin.player import Player
+    from brawlin.value import Judge, Size
+except ImportError:
+    torch = None
+
+READY = LIBRARY.exists() and CARDS.exists()
+
+
+class Stand:
+    """Stands in for a network: plain rules on what it is shown."""
+
+    def __init__(self):
+        self.asked = []
+
+    def values(self, positions):
+        self.asked.append(len(positions))
+        return np.array([seen.player.sum() / 1000 for seen in positions])
+
+    def decide(self, decisions):
+        self.asked.append(len(decisions))
+        rows = np.split(decisions.options, np.cumsum(decisions.counts)[:-1])
+        found = [np.exp(row.sum(1) % 5) * (row[:, 0] != 0) + 0.1 for row in rows]
+        return [(one / one.sum()).astype(np.float32) for one in found]
+
+
+@unittest.skipIf(np is None, "no numpy")
+@unittest.skipUnless(READY, "no engine or no card catalog")
+class SelfPlayTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        self_play.prepare(CARDS, {}, "cpu")
+        cls.engine = self_play._mind.engine
+
+    def setUp(self):
+        self.stand = Stand()
+        nets = {"player": self.stand, "network": self.stand}
+        patch = mock.patch.dict(self_play._nets, nets)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_every_option_is_about_the_right_cards(self):
+        cards, names = list(self.engine.catalog.values()), shipped(TRAINED).names
+        kinds = set()
+        for seed in range(3):
+            game = FastGame(self.engine, seed)
+            turns = [Turn(self_play._mind) for _ in range(8)]
+            while waiting := game.waiting:
+                shop, turn = game.shop(waiting[0]), turns[waiting[0]]
+                if not turn.ending(shop):
+                    view = turn.think(shop).view
+                    seen = tokens(shop.state(), shop.shown(), self.engine)
+                    rows = about(turn.options(shop), seen)
+                    ways = view.options[:, : len(KINDS)].argmax(1)
+                    self.assertEqual(rows[:, 0].tolist(), ways.tolist())
+                    for at, wanted in ((1, view.cards), (2, view.targets)):
+                        for row, number in zip(rows[:, at], wanted, strict=True):
+                            name = None
+                            if row:
+                                name = cards[seen.things[row - 1][AT["card"]] - 1].name
+                            if name in names or number:
+                                self.assertEqual(name, names[number])
+                    kinds |= {KINDS[way] for way in ways}
+                game.apply(waiting[0], turn.choose(shop))
+        self.assertEqual(kinds, set(KINDS) - {"skip"} | kinds & {"skip"})
+
+    def test_the_favourite_is_that_of_the_small_network(self):
+        shop, turn = FastGame(self.engine, 1).shop(0), Turn(self_play._mind)
+        thought = turn.think(shop)
+        rows = np.array(turn.options(shop))
+        rng = np.random.default_rng(0)
+        for _ in range(50):
+            chances = rng.dirichlet(np.ones(len(rows)))
+            self.assertEqual(
+                self_play.best_kind(rows, chances), favourite(thought.view, chances)
+            )
+
+    def test_the_old_search_chooses_as_the_look_ahead_does(self):
+        rng = random.Random(1)
+        for _ in range(200):
+            rows = [[rng.gauss(n / 8, 1) for _ in range(16)] for n in range(3)]
+            best, lead = 0, 0.0
+            for n in (1, 2):
+                ahead = [a - b for a, b in zip(rows[n], rows[0], strict=True)]
+                if mean(ahead) > max(stdev(ahead) / 4, lead):
+                    best, lead = n, mean(ahead)
+            self.assertEqual(self_play.chosen(np.array(rows)), best)
+
+    def test_what_a_search_finds_makes_options_likelier(self):
+        before = np.array([0.5, 0.3, 0.15, 0.05, 0.0])
+        same = self_play.improved(before, [0, 1, 2], np.ones((3, 4)))
+        self.assertTrue(np.allclose(same, before))
+        values = np.array([[0.0, 0.0], [0.1, 0.1], [0.0, 0.0]])
+        new = self_play.improved(before, [0, 1, 2], values)
+        self.assertGreater(new[1], 0.9)
+        self.assertAlmostEqual(new[0] / new[2], 0.5 / 0.15)
+        self.assertAlmostEqual(new.sum(), 1)
+        # One it thought impossible can still win.
+        new = self_play.improved(before, [0, 4], np.array([[0.0], [0.2]]))
+        self.assertEqual(new.argmax(), 4)
+        big = self_play.improved(before, [0, 1], np.array([[-99.0], [99.0]]))
+        self.assertTrue(np.isfinite(big).all())
+
+    def test_a_search_tries_the_likely_and_one_other(self):
+        chances = np.array([0.01, 0.6, 0.2, 0.01, 0.15, 0.03])
+        for seed in range(20):
+            tried = self_play.tries(chances, 1, random.Random(seed))
+            self.assertEqual(tried[:4], [1, 2, 4, 5])
+            self.assertEqual(len(tried), 5)
+            self.assertIn(tried[4], (0, 3))
+        tried = self_play.tries(np.array([0.9, 0.1]), 0, random.Random(1))
+        self.assertEqual(tried, [0, 1])
+
+    def test_games_together_go_as_they_do_alone(self):
+        sides = ["searcher", "player", "network", "trained"] * 2
+        with mock.patch.object(self_play, "SEARCHED", 0.1):
+            together = [Match(1, sides), Match(2, sides)]
+            both = self_play.play(together, Record("searcher"))
+            self.assertGreater(max(self.stand.asked), 24)  # of more than one player
+            alone = [Match(1, sides), Match(2, sides)]
+            parts = [self_play.play([match], Record("searcher")) for match in alone]
+        self.assertEqual(together, alone)
+        self.assertEqual(sorted(together[0].standing), list(range(8)))
+        self.assertEqual(set(together[0].looked), {"searcher", "network"})
+        self.assertEqual(len(both), sum(map(len, parts)))
+        self.assertAlmostEqual(both.chances.sum(), len(both), 3)
+
+    def test_trained_players_play_as_the_engine_lets_them(self):
+        whole = FastGame(self.engine, 5)
+        self_play._mind.finish(whole)
+        match = Match(5, ["trained"] * 8)
+        self_play.play([match])
+        self.assertEqual(match.standing, whole.standing)
+
+    def test_the_critic_through_the_other_way_plays_the_same(self):
+        """Asking for the ends, and judging those, is the same as asking for values."""
+        search, known = self_play._search, []
+        ends = search.ends
+
+        def judged(turn, shop, worlds, tried):
+            found, values = (f(turn, shop, worlds, tried) for f in (ends, search.values))
+            for row, numbers in zip(found, values, strict=True):
+                known.extend(numbers[[not isinstance(end, float) for end in row]])
+            return found
+
+        def answer(positions):
+            self.assertEqual(len(positions), len(known))
+            values = np.array(known)
+            known.clear()
+            return values
+
+        rest = ["trained"] * 7
+        one, other = (Match(4, [side, *rest]) for side in ("network", "critic"))
+        with mock.patch.object(search, "ends", judged):
+            self.stand.values = answer
+            self_play.play([one])
+        self_play.play([other])
+        self.assertEqual(one.standing, other.standing)
+        self.assertEqual(list(one.looked.values()), list(other.looked.values()))
+
+    def test_decisions_know_what_to_learn(self):
+        found, matches = self_play.copying([1, 2], 0.2)
+        self.assertEqual(found.counts.sum(), len(found.options))
+        self.assertEqual(set(found.positions.games), {1, 2})
+        places, rounds = found.positions.places, found.positions.rounds
+        self.assertEqual(set(places), set(range(1, 9)))
+        self.assertTrue((places[rounds == rounds.max()] <= 4).all())
+        some = found.take(np.array([7, 0, 7]))
+        ends = np.cumsum(found.counts)
+        rows = found.options[ends[6] : ends[7]]
+        self.assertTrue(np.array_equal(some.options[: len(rows)], rows))
+        self.assertTrue(np.allclose(np.add.reduceat(some.chances, [0]), 3))
+        self.assertEqual(len(Decisions.joined([some, found])), len(found) + 3)
+
+    def test_a_broken_game_does_not_stop_the_others(self):
+        real = self_play._round
+
+        def broken(going, *rest):
+            if going.match.seed == 1 and going.game.table().round == 4:
+                raise RuntimeError("a rule")
+            return (yield from real(going, *rest))
+
+        with mock.patch.object(self_play, "_round", broken):
+            found, matches = self_play.copying([1, 2], 0.2)
+        self.assertEqual([bool(match.standing) for match in matches], [False, True])
+        self.assertEqual(set(found.positions.games), {2})
+
+
+@unittest.skipIf(np is None or torch is None, "no torch")
+@unittest.skipUnless(READY, "no engine or no card catalog")
+class PlayerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        self_play.prepare(CARDS, {}, "cpu")
+        cls.engine = self_play._mind.engine
+        cls.found, _ = self_play.copying([1], 0.1)
+        cls.player = Player.new(cls.engine, Size(32, 2, 4))
+        for layer in (cls.player.network.score, cls.player.network.places):
+            torch.nn.init.normal_(layer.weight)  # so that it has opinions
+
+    def test_it_starts_with_what_the_value_network_knows(self):
+        judge = Judge.new(self.engine, Size(32, 2, 4))
+        torch.nn.init.normal_(judge.network.places.weight)
+        player = Player.after(judge, self.engine)
+        positions = self.found.positions
+        self.assertTrue(np.allclose(player.values(positions), judge.values(positions)))
+        # Whatever may be done does not change what a position is worth.
+        from brawlin.player import filled
+
+        *inputs, _ = filled(self.found)
+        _, places = player.network.decide(*inputs)
+        alone = player.network(*inputs[:3])
+        self.assertTrue(torch.allclose(places, alone, atol=1e-5))
+        for one in player.decide(self.found):
+            self.assertTrue(np.allclose(one, 1 / len(one)))  # no opinion yet
+
+    def test_company_and_order_do_not_matter(self):
+        together = self.player.decide(self.found)
+        for n in (0, 9):
+            one = self.found.take(np.array([n]))
+            alone = self.player.decide(one)[0]
+            self.assertTrue(np.allclose(alone, together[n], atol=1e-5))
+            order = np.random.default_rng(n).permutation(len(one.options))
+            mixed = Decisions(
+                one.positions, one.options[order], one.counts, one.chances[order]
+            )
+            self.assertTrue(
+                np.allclose(self.player.decide(mixed)[0], together[n][order], atol=1e-5)
+            )
+
+    def test_it_matters_which_card_and_which_target(self):
+        for column in (0, 1, 2):
+            one = self.found.take(np.array([5]))
+            options = one.options.copy()
+            options[0, column] += 1
+            other = Decisions(one.positions, options, one.counts, one.chances)
+            self.assertFalse(
+                np.allclose(self.player.decide(one)[0], self.player.decide(other)[0])
+            )
+
+    def test_it_learns_and_can_be_kept(self):
+        player = Player.new(self.engine, Size(32, 1, 4))
+        steps = torch.optim.AdamW(player.network.parameters(), 3e-3)
+        first = player.study(self.found, steps)
+        for _ in range(80):
+            last = player.study(self.found, steps)
+        self.assertLess(last["choices"], first["choices"] / 2)
+        self.assertLess(last["places"], first["places"] / 1.5)
+        self.assertGreater(player_training.agrees(player, self.found), 0.6)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "player.pt"
+            player.save(path)
+            again = Player.load(path, self.engine)
+            with self.assertRaisesRegex(ValueError, "another kind of network"):
+                Judge.load(path, self.engine)
+        pairs = zip(player.decide(self.found), again.decide(self.found), strict=True)
+        self.assertTrue(all(np.allclose(one, other) for one, other in pairs))
+
+    def test_how_far_one_side_is_ahead(self):
+        sides = ["searcher"] * 4 + ["trained"] * 4
+        matches = [Match(n, sides, tuple(range(8))) for n in range(3)] + [Match(9, sides)]
+        self.assertEqual(player_training.ahead(matches, "searcher", "trained"), (4, 0))
+        self.assertIsNone(player_training.ahead(matches[:1], "searcher", "trained"))
+
+    def test_both_stages_and_going_on(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "player.pt"
+
+            def train(stage, seconds):
+                return list(player_training.train(
+                    stage, CARDS, path, seconds / 3600, 2, size=Size(16, 1, 2),
+                    batch=64, pool=128, check_games=2, report=1,
+                ))  # fmt: skip
+
+            with self.assertRaisesRegex(ValueError, "let it copy first"):
+                train("improve", 1)
+            _, *copied = train("copy", 2)
+            self.assertIn("agrees", copied[-1])
+            seconds = Player.load(path, self.engine).about["seconds"]
+            train("copy", seconds + 1)
+            about = Player.load(path, self.engine).about
+            self.assertGreater(about["steps"], copied[-1]["steps"])
+            with mock.patch.object(player_training, "GAMES", 1):
+                improved = train("improve", 1)
+            self.assertIn("changed by search", improved[0])
+            about = Player.load(path, self.engine).about
+            self.assertEqual(about["stage"], "improve")
+            self.assertEqual(about["steps"], improved[-1]["steps"])
+            with self.assertRaisesRegex(ValueError, "past copying"):
+                train("copy", 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

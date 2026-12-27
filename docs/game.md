@@ -28,6 +28,7 @@ With 4 left, 57% of recorded opponents were those met longest ago, against 65% h
 
 Our own choices, not the server's: everyone gets a different random hero that both
 engines know (37 of 43), and after 40 rounds health decides.
+A spell that comes with no room in the hand is lost: the recordings never show one on the board.
 
 ## The time for a turn
 

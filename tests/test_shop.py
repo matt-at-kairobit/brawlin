@@ -174,6 +174,16 @@ class ShopTest(unittest.TestCase):
         kinds = {m.kind for m in legal_moves(self.shop.state, CATALOG)}
         self.assertNotIn("cast", kinds)
 
+    def test_spells_never_get_on_the_board(self):
+        spell = next(p for p in ALL if p.type == "Spell")
+        cat = next(p for p in ALL if p.name == "Cat" and not p.golden)
+        held = [self.shop.receive(spell) for _ in range(5)]
+        self.assertEqual([item and item.spot for item in held[3:]], [(HAND, 3), None])
+        offer = self.put("Cat", SHOP, 0)
+        self.shop.place(offer, HAND, 2)  # where a spell is
+        self.assertEqual((offer.spot, held[2].spot), ((CHARACTER, 0), (HAND, 2)))
+        self.assertEqual(self.shop.receive(cat).spot, (CHARACTER, 1))
+
     def test_a_spell_cast_twice_devours_only_once(self):
         self.shop.gold = 10
         cat = self.put("Cat")

@@ -369,12 +369,15 @@ class Shop:
         self.crowded = False
 
     def place(self, item: Item, zone: Zone, slot: int) -> None:
-        """Put a card in from outside; whatever is there goes to a free slot."""
+        """Put a card in from outside; whatever is there goes to a free slot. A spell
+        cannot go to the board, so then the new card does."""
         there = self.zone(zone).get(slot)
         item.zone, item.slot = zone, slot
         if there and there is not item:
             free = self.free_spot()
-            if free and (free[0] == Zone.HAND or not self._mergeable(item)):
+            if free and free[0] == Zone.CHARACTER and not there.is_character:
+                item.zone, item.slot = free
+            elif free and (free[0] == Zone.HAND or not self._mergeable(item)):
                 there.zone, there.slot = free
             else:  # both share the slot, until a triple makes room
                 self.crowded = True
@@ -513,13 +516,14 @@ class Shop:
         return item
 
     def receive(self, params: CardParams) -> Item | None:
-        """Get a card in the first free slot, if there is one."""
-        spot = self.free_spot()
-        if spot is None:
+        """Get a card in the first free slot, if there is one. Spells only go to the
+        hand: in the recordings none is ever on the board."""
+        spot, spell = self.free_spot(), params.type == "Spell"
+        if spot is None or spell and spot[0] != Zone.HAND:
             return None
         item = self.add(params, *spot)
         item.new = True
-        item.price = 0 if params.type == "Spell" else None
+        item.price = 0 if spell else None
         return item
 
     # What the player and the fight see

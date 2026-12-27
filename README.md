@@ -93,7 +93,8 @@ cargo build --release --manifest-path engine/Cargo.toml
 ```
 
 See [docs/fast-engine.md](docs/fast-engine.md). `python -m brawlin value` uses it to teach a
-network what positions are worth: see [docs/value.md](docs/value.md).
+network what positions are worth ([docs/value.md](docs/value.md)), and `player` to teach a large
+player with a search ([docs/player.md](docs/player.md)).
 
 ## Game logs
 

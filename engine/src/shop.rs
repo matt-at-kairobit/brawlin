@@ -644,13 +644,21 @@ impl<'a> Shop<'a> {
         self.crowded = false;
     }
 
-    /// Put a card in from outside; whatever is there goes to a free slot.
+    /// Put a card in from outside; whatever is there goes to a free slot. A spell cannot go
+    /// to the board, so then the new card does.
     fn place(&mut self, id: Id, zone: Zone, slot: usize) {
         let there = self.at(zone, slot);
         let item = self.item_mut(id);
         (item.zone, item.slot) = (zone, slot);
         if let Some(there) = there {
             let free = self.free_spot();
+            if let Some((Zone::Character, slot)) = free {
+                if self.card(there).kind != Kind::Character {
+                    let item = self.item_mut(id);
+                    (item.zone, item.slot) = (Zone::Character, slot);
+                    return;
+                }
+            }
             match free.filter(|free| free.0 == Zone::Hand || self.mergeable(id).is_none()) {
                 Some(free) => {
                     let there = self.item_mut(there);
@@ -859,11 +867,14 @@ impl<'a> Shop<'a> {
         self.last_id
     }
 
-    /// Get a card in the first free slot, if there is one.
+    /// Get a card in the first free slot, if there is one. Spells only go to the hand.
     pub fn receive(&mut self, card: usize) -> Option<Id> {
-        let (zone, slot) = self.free_spot()?;
-        let id = self.add(card, zone, slot);
         let spell = self.cards.all[card].kind == Kind::Spell;
+        let (zone, slot) = self.free_spot()?;
+        if spell && zone != Zone::Hand {
+            return None;
+        }
+        let id = self.add(card, zone, slot);
         let item = self.item_mut(id);
         item.new = true;
         item.price = spell.then_some(0);

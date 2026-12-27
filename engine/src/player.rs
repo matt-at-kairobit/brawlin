@@ -72,6 +72,13 @@ pub struct Choice {
     target: Option<Seen>,
 }
 
+impl Choice {
+    /// The card it is about, and its target.
+    pub fn about(&self) -> [Option<Id>; 2] {
+        [self.card, self.target].map(|seen| seen.map(|card| card.id))
+    }
+}
+
 /// What a decision is made from.
 pub struct View {
     pub state: [f32; STATE],

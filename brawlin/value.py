@@ -98,10 +98,8 @@ class Network(nn.Module):
         changed = (tribes >= 0)[..., None]
         return torch.cat([seen(things[..., NUMBERS]), changed, bits * changed], dim=-1)
 
-    def forward(
-        self, player: torch.Tensor, things: torch.Tensor, empty: torch.Tensor
-    ) -> torch.Tensor:
-        """Scores for each place. `empty` marks the rows that only fill up."""
+    def table(self, player: torch.Tensor, things: torch.Tensor) -> torch.Tensor:
+        """A row for the player, and one for each thing."""
         # In full precision: half would round the larger numbers.
         with torch.autocast(player.device.type, enabled=False):
             cards = self.card.weight + self.name(self.names) + self.fact(self.facts)
@@ -112,8 +110,14 @@ class Network(nn.Module):
             here = here + self.place(things[..., AT["kind"]] * SLOTS + slot)
             here = here + self.thing(self.inputs(things))
             first = self.player(seen(player))[:, None]
-            row = torch.cat([first, here], dim=1)
-            empty = torch.cat([empty.new_zeros(len(empty), 1), empty], dim=1)
+        return torch.cat([first, here], dim=1)
+
+    def forward(
+        self, player: torch.Tensor, things: torch.Tensor, empty: torch.Tensor
+    ) -> torch.Tensor:
+        """Scores for each place. `empty` marks the rows that only fill up."""
+        row = self.table(player, things)
+        empty = torch.cat([empty.new_zeros(len(empty), 1), empty], dim=1)
         row = self.layers(row, src_key_padding_mask=empty)
         return self.places(row[:, 0]).float()
 
@@ -146,6 +150,8 @@ def _with_moves_left(kept: dict) -> dict:
 class Judge:
     """A network to ask, with all it takes to go on training it."""
 
+    kind = Network
+
     def __init__(self, network: Network, cards: list[int], device="cpu"):
         self.network, self.cards = network.to(device), cards
         self.device = torch.device(device)
@@ -158,7 +164,7 @@ class Judge:
     @classmethod
     def new(cls, engine: Engine, size: Size = Size(), device="cpu") -> "Judge":
         torch.manual_seed(0)
-        return cls(Network(facts(engine), size), list(engine.catalog), device)
+        return cls(cls.kind(facts(engine), size), list(engine.catalog), device)
 
     @classmethod
     def load(cls, path: str | Path, engine: Engine, device="cpu") -> "Judge":
@@ -167,7 +173,9 @@ class Judge:
             raise ValueError("this network learned with another card catalog")
         if kept["layout"] != [list(PLAYER), list(THING), list(KINDS)]:
             raise ValueError("this network learned with other tokens")
-        judge = cls(Network(facts(engine), Size(**kept["size"])), kept["cards"], device)
+        if ("score.weight" in kept["network"]) != hasattr(cls.kind, "decide"):
+            raise ValueError(f"{path} is another kind of network")
+        judge = cls(cls.kind(facts(engine), Size(**kept["size"])), kept["cards"], device)
         judge.network.load_state_dict(kept["network"])
         judge.about, judge.steps = kept["about"], kept["steps"]
         return judge

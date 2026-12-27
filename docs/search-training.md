@@ -74,8 +74,8 @@ repeat the recorded games as well as the Python one does.
 | Output | How good each option is, and the value of the position |
 | Value | Final place, plus a bonus for first, as for the trained player |
 | Search | Each option in K = 4 worlds, played by the small network to the start of the next round, scored by the value |
-| New policy | In proportion to policy x exp(beta x value), with beta to be tuned |
-| Seats | 5 learn (4 to 6 to be compared), the rest are older versions, `trained`, `royals`, `shop` |
+| New policy | In proportion to policy x exp(beta x value), with [beta 50](player.md#improving) |
+| Seats | 5 learn (4 to 6 to be compared), the rest are `trained` and the player without a search |
 | Opponents in a search | Boards of the same round from recent league games |
 
 ### Nothing about the state gets lost
@@ -97,8 +97,8 @@ can know, one token for each thing:
 
 "Which card" is a learned vector of its own for each card, next to what its text means.
 Equal cards stay separate tokens. A test shows it: from the tokens the state is rebuilt exactly,
-for every position of recorded and league games. This is [built](value.md), all but the tokens
-for options, which only the transformer that picks moves needs.
+for every position of recorded and league games. This is [built](value.md), also the tokens
+for [options](player.md).
 
 The search can hand over the full positions where its lines end (`Search.ends`), not only the
 summary that the present critic gets.
@@ -115,7 +115,7 @@ critic on games it has not seen, above all in rounds 8 to 14.
 2. Build the [compiled engine](fast-engine.md): fights, the shop, whole games and the small
    network that plays the moves, and the search. Done.
 3. Train the [value network](value.md) on games of the trained player, and compare it with the
-   critic. The tokens and the training are built; it still has to be trained on the GPU.
-4. Teach the transformer to copy the trained player, so that it does not start from nothing.
+   critic. Done: a search with it ends 0.7 places ahead of one with the critic.
+4. Teach the transformer to copy the trained player, so that it does not start from nothing. [Built](player.md), as is the next step; both still have to run on the GPU.
 5. Train it on search in league games, then label harder states offline.
 6. Compare it with `trained`, `royals` and `shop` in at least 300 league games.
