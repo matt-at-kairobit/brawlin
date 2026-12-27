@@ -128,6 +128,21 @@ def padded(positions: Positions, device="cpu") -> tuple[torch.Tensor, ...]:
     return tuple(torch.from_numpy(row).to(device, non_blocking=True) for row in rows)
 
 
+def _with_moves_left(kept: dict) -> dict:
+    """A network from before the player's row had this number: now it ignores it."""
+    if kept["layout"][0] != list(PLAYER[:-1]) or PLAYER[-1] != "moves left":
+        return kept
+    old = kept["network"]["player.weight"]
+    plain, small = old.chunk(2, dim=1)  # as in `seen`
+    none = old.new_zeros(len(old), 1)
+    weight = torch.cat([plain, none, small, none], dim=1)
+    return kept | {
+        "layout": [list(PLAYER), *kept["layout"][1:]],
+        "network": kept["network"] | {"player.weight": weight},
+        "steps": None,  # the optimizer starts afresh
+    }
+
+
 class Judge:
     """A network to ask, with all it takes to go on training it."""
 
@@ -147,7 +162,7 @@ class Judge:
 
     @classmethod
     def load(cls, path: str | Path, engine: Engine, device="cpu") -> "Judge":
-        kept = torch.load(path, map_location="cpu", weights_only=True)
+        kept = _with_moves_left(torch.load(path, map_location="cpu", weights_only=True))
         if kept["cards"] != list(engine.catalog):
             raise ValueError("this network learned with another card catalog")
         if kept["layout"] != [list(PLAYER), list(THING), list(KINDS)]:

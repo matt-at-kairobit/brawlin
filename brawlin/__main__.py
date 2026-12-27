@@ -1,7 +1,7 @@
 """python -m brawlin <command>
 
 catalog <sharedassets1.assets> | log <capture, recording or bot log>
-login | play | stats | league | learn | train | value
+login | play | stats | league | learn | train | value | duel
 """
 
 import argparse
@@ -74,6 +74,15 @@ def main() -> int:
     worth.add_argument("--check-games", type=int, default=1000)
     worth.add_argument("--cards", default="data/cards.json")
     worth.add_argument("--out", default="data/value.pt")
+    test = commands.add_parser("duel", help="compare two judges for the search")
+    test.add_argument("one", nargs="?", default="network", help="network, critic, trained")
+    test.add_argument("other", nargs="?", default="critic")
+    test.add_argument("--games", type=int, default=400)
+    test.add_argument("--first", type=int, default=0, help="for games not played before")
+    test.add_argument("--device", default="cpu", help="cuda:0 for the first GPU")
+    test.add_argument("--workers", type=int, default=league.WORKERS)
+    test.add_argument("--cards", default="data/cards.json")
+    test.add_argument("--network", default="data/value.pt")
     sign_in = commands.add_parser("login", help="sign the bot's account in, once")
     for command in (play, sign_in):
         command.add_argument("--account", default=ACCOUNT, help="login token file")
@@ -99,6 +108,8 @@ def main() -> int:
         return _train(args)
     if args.command == "value":
         return _value(args)
+    if args.command == "duel":
+        return _duel(args)
 
     known = catalog.load(args.cards) if Path(args.cards).exists() else {}
     if not known:
@@ -277,6 +288,22 @@ def _value(args: argparse.Namespace) -> int:
         return 1
     except KeyboardInterrupt:
         print("Stopped. It goes on from the last check next time.", file=sys.stderr)
+    return 0
+
+
+def _duel(args: argparse.Namespace) -> int:
+    try:
+        from . import duel
+
+        for now in duel.duel(
+            args.one, args.other, args.games, args.cards, args.network, args.device,
+            args.workers, args.first,
+        ):  # fmt: skip
+            line = ", ".join(f"{name} {_short(value)}" for name, value in now.items())
+            print(f"{args.one} against {args.other}: {line}", flush=True)
+    except (ImportError, FileNotFoundError, ValueError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
     return 0
 
 

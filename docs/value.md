@@ -41,8 +41,8 @@ A test does the same for made-up tables, and for the numbers that go into the fi
 layer. One thing is not told: the order in which the cards came to the table. The engine keeps
 it, but it is not shown to a player.
 
-The player's row also has the [moves left](game.md#the-time-for-a-turn) in this turn. Networks from
-before that was added do not fit any more.
+The player's row also has the [moves left](game.md#the-time-for-a-turn) in this turn. A network from
+before that was added still works, and ignores it until it learns more.
 
 What other players have is not in it, as we decided for now. It would help late in a game: with
 three players left, the worst that can happen is third place.
@@ -85,4 +85,28 @@ A small network (3 layers of width 96) after 13 minutes on the Windows computer 
 | 15+ | 0.21 | 0.27 | **0.31** |
 | all | 0.24 | 0.28 | **0.33** |
 
-It was still getting better slowly. Whether a search with it also plays better is not tested yet.
+## The first long training
+
+The full size, 2 hours on one RTX 3060: 37,281 steps of 1,024 positions from 680,040 games, none
+failed. It learned before turns had a [limit](game.md#the-time-for-a-turn). On 1,000 games it had
+not seen:
+
+| Rounds | Critic | Critic, fitted | Network |
+|---|---|---|---|
+| 1-7 | 0.02 | 0.08 | **0.14** |
+| 8-14 | 0.34 | 0.37 | **0.48** |
+| 15+ | 0.24 | 0.28 | **0.37** |
+| all | 0.24 | 0.28 | **0.36** |
+
+After 15 minutes it had 0.34, and in the last 15 nothing changed. More of the same would hardly help.
+
+## Does the search play better with it?
+
+    python -m brawlin duel network critic --games 400 --device cuda:0
+
+Four seats search with the network and four with the critic, by the rule of [`ahead`](ahead.md): up
+to 3 options, 16 worlds for each. Every game is played twice with the seats swapped. `places ahead`
+is how much better the first side ends on average, and `margin` is how far chance may have moved
+that. `trained` is a side that does not search. `--first` starts with other games.
+
+Not measured yet.
