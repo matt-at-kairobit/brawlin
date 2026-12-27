@@ -17,6 +17,7 @@ except ImportError:
 try:
     import torch
 
+    from brawlin.player import Player
     from brawlin.value import Judge, Size
 except ImportError:
     torch = None
@@ -53,6 +54,8 @@ class DuelTest(unittest.TestCase):
         for sides in (("critic", "critic"), ("critic", "somebody")):
             with self.assertRaisesRegex(ValueError, "two different sides"):
                 next(duel.duel(*sides, 2, CARDS, {}))
+        with self.assertRaisesRegex(ValueError, "at least one world"):
+            next(duel.duel("searcher", "critic", 2, CARDS, {}, tries=0))
         with self.assertRaisesRegex(FileNotFoundError, "there is no nothing.pt"):
             next(duel.duel("player", "critic", 2, CARDS, {"player": "nothing.pt"}))
 
@@ -83,6 +86,26 @@ class NetworkTest(unittest.TestCase):
             )
         self.assertEqual((last["games"], last["failed"]), (4, 0))
         self.assertEqual(list(last["changed"]), ["critic", "network"])
+
+
+    def test_the_search_can_have_other_settings(self):
+        engine = Engine(catalog.load(CARDS))
+        player = Player.new(engine, Size(16, 1, 2))
+        torch.nn.init.normal_(player.network.score.weight)
+        torch.nn.init.normal_(player.network.places.weight)
+
+        def changed(path, **settings):
+            sides = "searcher", "trained"
+            *_, last = duel.duel(
+                *sides, 4, CARDS, {"player": path}, workers=2, **settings
+            )
+            return last["changed"]["searcher"]
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "player.pt"
+            player.save(path)
+            self.assertLess(changed(path, tries=1, beta=0), 0.1)
+            self.assertGreater(changed(path, tries=2, beta=1000), 0.2)
 
 
 if __name__ == "__main__":

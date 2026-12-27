@@ -45,6 +45,7 @@ BETA = 50.0  # how much a better value counts: measured, see docs/player.md
 SEARCHED = 0.5  # of the decisions; for the others it plays without
 
 _mind = _search = None  # in each process
+_tries, _beta = TRIES, BETA
 _nets: dict = {}  # "network" and "player": who to ask
 
 
@@ -115,9 +116,17 @@ class Record:
     keep: float = 1.0
 
 
-def prepare(cards: str | Path, networks: dict[str, str | Path], device: str) -> None:
-    """`networks` has files for "network" (value.py) and "player" (player.py)."""
-    global _mind, _search
+def prepare(
+    cards: str | Path,
+    networks: dict[str, str | Path],
+    device: str,
+    tries: int = TRIES,
+    beta: float = BETA,
+) -> None:
+    """`networks` has files for "network" (value.py) and "player" (player.py). `tries` and
+    `beta` are for the search of `searcher`."""
+    global _mind, _search, _tries, _beta
+    _tries, _beta = tries, beta
     engine = Engine(catalog.load(cards))
     _mind, _search = Mind(engine, shipped(TRAINED)), Search(engine)
     _nets.clear()
@@ -225,8 +234,8 @@ def _decided(going, seat, side, turn, shop, rng, keep) -> Generator:
         if side == "player" or rng.random() >= SEARCHED:
             return first, chances
         tried = tries(chances, first, rng)
-        values = yield from _tried(turn, shop, rng, TRIES, tried, "player")
-        chances = improved(chances, tried, values)
+        values = yield from _tried(turn, shop, rng, _tries, tried, "player")
+        chances = improved(chances, tried, values, _beta)
         best = best_kind(rows, chances)
     else:
         thought = turn.think(shop)

@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 from . import self_play
-from .self_play import SEATS, SIDES, Match
+from .self_play import BETA, SEATS, SIDES, TRIES, Match
 
 NEEDS = {"network": "network", "player": "player", "searcher": "player"}
 AT_ONCE = 8  # pairs of games in one job, which ask the network together
@@ -60,9 +60,14 @@ def duel(
     device: str = "cpu",
     workers: int = 8,
     first: int = 0,
+    tries: int = TRIES,
+    beta: float = BETA,
 ) -> Iterator[dict]:
     """Tells after every job how far `one` is ahead so far. `networks` has files for
-    "network" and "player"; those that nobody needs are not read."""
+    "network" and "player"; those that nobody needs are not read. A searcher tries each
+    option in `tries` worlds, and `beta` is how much a better value counts."""
+    if tries < 1 or beta < 0:
+        raise ValueError("a search needs at least one world, and a beta of 0 or more")
     if one == other or not {one, other} <= set(SIDES):
         raise ValueError(f"two different sides of {', '.join(SIDES)}")
     needed = {NEEDS[side] for side in (one, other) if side in NEEDS}
@@ -78,7 +83,7 @@ def duel(
     found, counts, failed = [], {}, 0
     with ProcessPoolExecutor(
         min(workers, len(jobs)), multiprocessing.get_context("spawn"),
-        self_play.prepare, (cards, networks, device),
+        self_play.prepare, (cards, networks, device, tries, beta),
     ) as pool:  # fmt: skip
         for job in as_completed([pool.submit(play, part, one, other) for part in jobs]):
             part, looks, bad = job.result()

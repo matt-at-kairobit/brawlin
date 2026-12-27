@@ -90,6 +90,8 @@ def main() -> int:
     test.add_argument("one", nargs="?", default="network", help=sides)
     test.add_argument("other", nargs="?", default="critic")
     test.add_argument("--games", type=int, default=400)
+    test.add_argument("--tries", type=int, help="worlds for each option of a searcher")
+    test.add_argument("--beta", type=float, help="how much its values count")
     test.add_argument("--first", type=int, default=0, help="for games not played before")
     test.add_argument("--device", default="cpu", help="cuda:0 for the first GPU")
     test.add_argument("--workers", type=int, default=league.WORKERS)
@@ -341,10 +343,12 @@ def _duel(args: argparse.Namespace) -> int:
     try:
         from . import duel
 
+        given = {"tries": args.tries, "beta": args.beta}
+        given = {name: value for name, value in given.items() if value is not None}
         for now in duel.duel(
             args.one, args.other, args.games, args.cards,
             {"network": args.network, "player": args.player},
-            args.device, args.workers, args.first,
+            args.device, args.workers, args.first, **given,
         ):  # fmt: skip
             line = ", ".join(f"{name} {_short(value)}" for name, value in now.items())
             print(f"{args.one} against {args.other}: {line}", flush=True)

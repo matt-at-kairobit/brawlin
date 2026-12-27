@@ -77,6 +77,16 @@ The margins are about 3. Four worlds are almost as good as eight for half the wo
 Everything is saved in `data/player.pt` with each line. The same command goes on from there until
 `--hours` have been trained in that stage.
 
+## Is the search still better than the player?
+
+    python -m brawlin duel searcher player --games 200 --device cuda:0 --tries 16 --beta 50
+
+`--tries` is the number of worlds for each option and `--beta` how much a better value counts;
+without them they are as in training. In the first long run the seats with a search fell behind
+the one without after an hour (1.26 against 1.75 places ahead of `trained`). If more worlds put the
+search ahead again, luck in the four worlds was the problem. If not, it is more likely that the small
+network, which finishes the turns, does not know how to go on from what the player does.
+
 ## Looking at its boards
 
     python -m brawlin boards player --games 200 --device cuda:0

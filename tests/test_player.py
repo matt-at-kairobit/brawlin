@@ -150,6 +150,28 @@ class SelfPlayTest(unittest.TestCase):
         self.assertEqual(len(both), sum(map(len, parts)))
         self.assertAlmostEqual(both.chances.sum(), len(both), 3)
 
+    def test_a_search_uses_the_settings_it_got(self):
+        self.addCleanup(self_play.prepare, CARDS, {}, "cpu")
+        self_play.prepare(CARDS, {}, "cpu", 7, 3.0)
+        self_play._nets["player"] = self.stand
+        seen, ends, improved = set(), self_play._search.ends, self_play.improved
+
+        def counted(turn, shop, worlds, tried):
+            seen.add(("worlds", len(worlds)))
+            return ends(turn, shop, worlds, tried)
+
+        def weighed(chances, tried, values, beta):
+            seen.add(("beta", beta))
+            return improved(chances, tried, values, beta)
+
+        with (
+            mock.patch.object(self_play._search, "ends", counted),
+            mock.patch.object(self_play, "improved", weighed),
+            mock.patch.object(self_play, "SEARCHED", 0.1),
+        ):
+            self_play.play([Match(1, ["searcher"] + ["trained"] * 7)])
+        self.assertEqual(seen, {("worlds", 7), ("beta", 3.0)})
+
     def test_trained_players_play_as_the_engine_lets_them(self):
         whole = FastGame(self.engine, 5)
         self_play._mind.finish(whole)
