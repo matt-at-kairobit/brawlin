@@ -1,7 +1,7 @@
 """python -m brawlin <command>
 
 catalog <sharedassets1.assets> | log <capture, recording or bot log>
-login | play | stats | league | learn | train | value | player | duel
+login | play | stats | league | learn | train | value | player | duel | boards
 """
 
 import argparse
@@ -96,6 +96,17 @@ def main() -> int:
     test.add_argument("--cards", default="data/cards.json")
     test.add_argument("--network", default="data/value.pt")
     test.add_argument("--player", default="data/player.pt")
+    look = commands.add_parser("boards", help="the boards that win")
+    look.add_argument("side", nargs="?", default="player", help=sides)
+    look.add_argument("--against", help="on four of the eight seats")
+    look.add_argument("--games", type=int, default=200)
+    look.add_argument("--show", type=int, default=5, help="boards to show in full")
+    look.add_argument("--first", type=int, default=0, help="for games not played before")
+    look.add_argument("--device", default="cpu", help="cuda:0 for the first GPU")
+    look.add_argument("--workers", type=int, default=league.WORKERS)
+    look.add_argument("--cards", default="data/cards.json")
+    look.add_argument("--network", default="data/value.pt")
+    look.add_argument("--player", default="data/player.pt")
     sign_in = commands.add_parser("login", help="sign the bot's account in, once")
     for command in (play, sign_in):
         command.add_argument("--account", default=ACCOUNT, help="login token file")
@@ -123,6 +134,8 @@ def main() -> int:
         return _value(args)
     if args.command == "player":
         return _player(args)
+    if args.command == "boards":
+        return _boards(args)
     if args.command == "duel":
         return _duel(args)
 
@@ -338,6 +351,25 @@ def _duel(args: argparse.Namespace) -> int:
     except (ImportError, FileNotFoundError, ValueError) as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _boards(args: argparse.Namespace) -> int:
+    try:
+        from . import boards
+
+        found, failed = boards.winners(
+            args.side, args.games, args.cards,
+            {"network": args.network, "player": args.player},
+            args.against, args.device, args.workers, args.first,
+        )  # fmt: skip
+        for line in boards.report(found, args.show):
+            print(line)
+    except (ImportError, OSError, NotBuilt, ValueError, RuntimeError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    if failed:
+        print(f"{failed} games could not be finished", file=sys.stderr)
     return 0
 
 

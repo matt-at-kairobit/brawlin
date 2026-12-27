@@ -16,7 +16,7 @@ See docs/player.md.
 """
 
 import random
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
@@ -269,10 +269,14 @@ def _tried(turn, shop, rng, count, tried, judge) -> Generator:
 
 
 def play(
-    matches: Sequence[Match], record: Record | None = None, loose: int = 0
+    matches: Sequence[Match],
+    record: Record | None = None,
+    loose: int = 0,
+    ended: Callable[[Match, FastGame], None] | None = None,
 ) -> Decisions | None:
     """Plays them all to the end, and fills them in. Returns the decisions to learn from.
-    `loose` choices of a thousand are left to chance, by how likely each option is."""
+    `loose` choices of a thousand are left to chance, by how likely each option is.
+    `ended` gets every game that is over, to look at."""
     active = [
         _Going(
             match, FastGame(_mind.engine, match.seed),
@@ -294,6 +298,8 @@ def play(
             if not going.players:  # the game is over
                 active.remove(going)
                 going.match.standing = going.game.standing
+                if ended:
+                    ended(going.match, going.game)
                 if going.kept:
                     kept.append(_kept(going))
         answers = _answers(asked)

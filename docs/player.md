@@ -77,6 +77,15 @@ The margins are about 3. Four worlds are almost as good as eight for half the wo
 Everything is saved in `data/player.pt` with each line. The same command goes on from there until
 `--hours` have been trained in that stage.
 
+## Looking at its boards
+
+    python -m brawlin boards player --games 200 --device cuda:0
+
+It plays games and tells what the winners' boards have in common at the end: characters,
+treasures, the largest tribe. It shows some in full (`--show`), with `*` for upgraded characters.
+`--player data/player-copy.pt` looks at another file, `--against trained` gives four of the seats
+to someone else, and then the wins are counted too.
+
 ## First try
 
 A small network (3 layers of width 96) on the Windows computer without a GPU, only to see that
