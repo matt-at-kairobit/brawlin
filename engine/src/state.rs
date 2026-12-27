@@ -36,7 +36,7 @@ pub fn write(shop: &Shop) -> Vec<i64> {
         run.spells_cast,
         run.spell_discount,
     ]);
-    out.push(run.royals_upgraded);
+    out.extend([run.royals_upgraded, shop.moves_left]);
     out.push(shop.spells.len() as i64);
     out.extend(shop.spells.iter().map(|&card| card as i64));
     for names in [&run.free_spells, &run.finished_quests] {
@@ -99,7 +99,7 @@ pub fn read<'a>(cards: &'a Cards, numbers: &[i64], luck: Luck<'a>) -> Shop<'a> {
     (run.kills, run.consoled, run.offer_bonus) = (from.next(), from.next() as usize, two(from));
     (run.monster_attack, run.puffs) = (from.next(), two(from));
     (run.spells_cast, run.spell_discount) = (from.next(), from.next());
-    run.royals_upgraded = from.next();
+    (run.royals_upgraded, shop.moves_left) = (from.next(), from.next());
     shop.spells = from.list(cards);
     (run.free_spells, run.finished_quests) = (names(from), names(from));
     for _ in 0..from.next() {

@@ -37,7 +37,6 @@ LEAST = 0.08  # how likely the network must find an option to try it
 TRIES = 16  # of each
 ROUNDS = 1  # to play, this one included
 SURE = 1.0  # how many standard errors better than the favourite another must be
-LONGEST = 40  # moves in a turn
 
 
 class Rivals:
@@ -177,16 +176,9 @@ class LookAhead(LearnedPolicy):
         return Fight(self.cards, ours, theirs, rng).run()
 
     def _finish_turn(self, shop: Shop) -> None:
-        for _ in range(LONGEST):
-            if shop.done:
-                return
+        while not shop.done and shop.moves_left:
             moves = legal_moves(shop.state, self.catalog)
             shop.apply(self.follower.choose(shop.state, moves))
-        while shop.picks:
-            shop.apply(legal_moves(shop.state, self.catalog)[-1])
-        if not shop.done:
-            moves = legal_moves(shop.state, self.catalog)
-            shop.apply(next(move for move in moves if move.kind == "end turn"))
 
     def _judge(self, shop: Shop) -> float:
         state = shop.state

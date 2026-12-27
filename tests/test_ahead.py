@@ -166,7 +166,7 @@ class LookAheadTest(unittest.TestCase):
         game.poll.side_effect = lambda timeout: [inbox.pop()] if inbox else []
         bot = AheadBot(game, self.catalog, random.Random(1))
         applied = []
-        bot.state = mock.Mock(phase=self.state.phase, apply=applied.append)
+        bot.state = mock.Mock(phase=self.state.phase, round=3, apply=applied.append)
         with (
             mock.patch.object(bot.policy, "choose", lambda s, m: time.sleep(0.1) or m[0]),
             mock.patch("brawlin.bot.legal_moves", return_value=[]),

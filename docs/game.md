@@ -27,7 +27,32 @@ Once players are out, the server repeats opponents a little sooner than the engi
 With 4 left, 57% of recorded opponents were those met longest ago, against 65% here.
 
 Our own choices, not the server's: everyone gets a different random hero that both
-engines know (37 of 43), a turn ends after 300 moves, and after 40 rounds health decides.
+engines know (37 of 43), and after 40 rounds health decides.
+
+## The time for a turn
+
+Practice has no turn timer, but a game against people does. With The Holy Grail and 1,000 gold
+that makes all the difference: without a timer one can roll for a nearly perfect board. So the
+engines give every turn the moves that there is time for against people (`moves_in` in
+[`moves.py`](../brawlin/moves.py)): 35 in round 1, 10 more each round, and 90 from round 7 on.
+
+That is one move for each second of the timer. 26 of the 172 recordings have it on:
+
+| Round | 1 | 2 | 3 | 4 | 5 | 6 | 7 and later |
+|---|---|---|---|---|---|---|---|
+| Seconds, median | 36 | 45 | 55 | 65 | 75 | 86 | about 90 |
+
+One move a second is what our player expects to manage when hurrying. In their longest recorded
+turn, without a timer and without hurry, a move took 1.7 seconds. None of the recorded turns with
+1,000 gold had a timer.
+
+Every move counts the same, also moving someone on the board. When the moves left are only enough
+to put everyone in their place, lock and end the turn, our players stop shopping and do that. If the
+moves run out, the turn is over as it is.
+
+Normal turns are far from the limit. Of 17,910 turns in league games, 18 came near it, and those
+were all the turns with 100 gold or more. In 360 made-up turns with 1,000 gold, every player ended
+its turn in time.
 
 ## What a fight changes
 

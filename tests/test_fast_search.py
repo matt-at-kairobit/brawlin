@@ -4,12 +4,12 @@ import unittest
 from brawlin import catalog
 from brawlin.fast import LIBRARY, Engine
 from brawlin.fast_game import FastGame
-from brawlin.fast_shop import FastShop, SameLuckShop, state
+from brawlin.fast_shop import FastShop, SameLuckShop, moves, state
 from brawlin.fight import Cards
 from brawlin.shop import Stock
 from tests.test_capture import CATALOG as CARDS
 from tests.test_fast_game import Both, Different
-from tests.test_fast_player import Seated, Twin
+from tests.test_fast_player import Seated, Twin, rich_shops
 
 try:
     import numpy as np
@@ -114,6 +114,23 @@ class FastSearchTest(unittest.TestCase):
         common = self.engine, self.stock, self.cards, self.mind, self.model, self.search
         twins = play(*common, seed=1, share=0.03)
         self.assertGreater(sum(twin.lines for twin in twins), 200)
+
+    def test_the_time_is_up_in_a_line_too(self):
+        """With gold for hundreds of moves, from the first move to the last."""
+        for seed in (1, 2):
+            slow, fast = rich_shops(self.engine, self.stock, seed)
+            rng = random.Random(seed)
+            look = SameLuckLook(self.catalog, rng, self.model)
+            twin = Searched(
+                self.catalog, self.mind, self.model, self.search, look, 0.1, rng
+            )
+            twin.shop = slow
+            while slow.moves_left and not slow.done:
+                found, _ = moves(slow)
+                move = twin.choose(slow.state, found, fast)
+                slow.apply(move)
+                fast.apply(found.index(move))
+            self.assertGreater(twin.lines, 0)
 
     def test_every_option_gets_the_same_worlds(self):
         turn, shop = self.shop()

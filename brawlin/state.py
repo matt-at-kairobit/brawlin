@@ -47,6 +47,7 @@ class GameState:
         self.next_opponent = ""
         self.gold_per_turn = 0
         self.shop_locked = False
+        self.moves_left: int | None = None  # this round, if someone counts them
         self.choice: Choice | None = None
         self.placement: int | None = None  # final result
         self.heroes: dict[str, Card] = {}  # by player id, once seen

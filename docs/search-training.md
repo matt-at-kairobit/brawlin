@@ -92,7 +92,7 @@ can know, one token for each thing:
 | The hero | Which hero, with its counter |
 | Each treasure | Which treasure, and its slot |
 | Each treasure or hero on offer | Which one |
-| The player | Round, gold, level, experience, health, lock, whether a spell was cast, and what is remembered for later rounds |
+| The player | Round, moves left, gold, level, experience, health, lock, whether a spell was cast, and what is remembered for later rounds |
 | Each option | What it does, and which of the tokens above it is about: the card and its target |
 
 "Which card" is a learned vector of its own for each card, next to what its text means.

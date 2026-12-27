@@ -7,7 +7,6 @@ use crate::chance::{Chance, Luck};
 use crate::fight::Outcome;
 use crate::shop::{brawl, Move, Shop};
 
-const MAX_MOVES: i64 = 300; // in one round; then the time is up
 const MAX_ROUNDS: i64 = 40; // then health decides
 
 #[derive(Clone)]
@@ -108,7 +107,7 @@ impl<'a> Game<'a> {
         assert!(!self.over && !seat.ready, "not this player's turn");
         seat.shop.apply(step);
         seat.moves += 1;
-        seat.ready = seat.shop.done || seat.moves == MAX_MOVES;
+        seat.ready = seat.shop.is_over();
         self.go_on();
     }
 

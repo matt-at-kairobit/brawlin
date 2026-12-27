@@ -9,7 +9,7 @@ from time import perf_counter, sleep
 from . import protocol
 from .catalog import CardParams
 from .client import GameClient, Refused
-from .moves import Move, legal_moves
+from .moves import Move, legal_moves, moves_in
 from .policy import ShopPolicy
 from .royals import RoyalsPolicy
 from .state import GameState, Phase
@@ -133,12 +133,15 @@ class RandomBot:
         if not moves:
             raise Stuck("no legal move")
         ending = [move for move in moves if move.kind == "end turn"]
-        if ending and self._moves_this_turn >= self.moves_per_turn:
+        if ending and self._moves_this_turn >= self._most_moves():
             moves = ending
         elif ending and self.unanswered:
             ignored = {move.commands for move in self.unanswered}
             moves = [move for move in moves if move.commands not in ignored]
         return self._pick(moves)
+
+    def _most_moves(self) -> int:
+        return self.moves_per_turn
 
     def _pick(self, moves: list[Move]) -> Move:
         # Pick the kind first: there are far more ways to reposition than to buy.
@@ -225,7 +228,6 @@ class ShopBot(RandomBot):
 
     strategy = "shop"
     policy_type = ShopPolicy
-    moves_per_turn = 40  # late turns have many rolls and sales
 
     def __init__(self, *args, **options):
         super().__init__(*args, **options)
@@ -234,7 +236,12 @@ class ShopBot(RandomBot):
     def _policy(self) -> ShopPolicy:
         return self.policy_type(self.catalog, self.rng)
 
+    def _most_moves(self) -> int:
+        """As many as there is time for with a turn timer, which Practice does not have."""
+        return moves_in(self.state.round)
+
     def _pick(self, moves: list[Move]) -> Move:
+        self.state.moves_left = max(self._most_moves() - self._moves_this_turn, 0)
         return self.policy.choose(self.state, moves)
 
 

@@ -6,9 +6,7 @@ use crate::cards::Cards;
 use crate::chance::{Chance, Luck};
 use crate::fight::{Fight, Fighter, Side};
 use crate::player::{Choice, Layer, Mind, Turn, Way, BAGS, STATE};
-use crate::shop::{Act, Shop};
-
-const LONGEST: usize = 40; // moves in a turn
+use crate::shop::Shop;
 
 /// The board of some player of the league. It is always the second side of a fight.
 pub struct Rival {
@@ -163,7 +161,9 @@ impl<'a> Search<'a> {
             shop.apply(choice.step);
         }
         for _ in 0..rounds {
-            finish_turn(mind, &mut turn, &mut shop);
+            while !shop.is_over() {
+                shop.apply(mind.choose(&mut turn, &shop));
+            }
             let (ours, mut fighters) = shop.side(0);
             let rival = self.rivals.some(shop.round, &mut world);
             fighters.extend(rival.fighters.iter().cloned());
@@ -178,23 +178,5 @@ impl<'a> Search<'a> {
             shop.next_round();
         }
         End::Next(Box::new(shop))
-    }
-}
-
-fn finish_turn(mind: &Mind, turn: &mut Turn, shop: &mut Shop) {
-    for _ in 0..LONGEST {
-        if shop.done {
-            return;
-        }
-        shop.apply(mind.choose(turn, shop));
-    }
-    while !shop.picks.is_empty() {
-        let last = shop.moves().pop();
-        shop.apply(last.expect("an answer"));
-    }
-    if !shop.done {
-        let moves = shop.moves();
-        let end = moves.into_iter().find(|step| step.act == Act::EndTurn);
-        shop.apply(end.expect("an end"));
     }
 }

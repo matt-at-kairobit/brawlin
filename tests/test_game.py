@@ -5,12 +5,13 @@ from dataclasses import replace
 from brawlin import catalog
 from brawlin.fight import Cards, Fight
 from brawlin.game import Game
+from brawlin.moves import legal_moves, moves_in
 from brawlin.policy import ShopPolicy
 from brawlin.protocol import Zone
 from brawlin.replay import recorded
 from brawlin.royals import RoyalsPolicy
 from brawlin.session import load
-from brawlin.shop import Run, Shop, Stock
+from brawlin.shop import Run, Shop, Stock, shop_from
 from brawlin.shop_replay import replay, replay_fight, turns
 from tests.test_capture import CATALOG as CARDS
 from tests.test_capture import RECORDINGS
@@ -167,6 +168,40 @@ class AfterFightTest(unittest.TestCase):
         self.shop.next_round()
         self.assertTrue(brave.golden)
         self.assertIsNotNone(self.shop.state.choice)
+
+
+class TimeTest(unittest.TestCase):
+    def test_a_round_has_time_for_so_many_moves(self):
+        found = [moves_in(number) for number in (1, 2, 7, 8, 20)]
+        self.assertEqual(found, [35, 45, 90, 90, 90])
+
+    def test_every_move_counts_and_a_new_round_starts_again(self):
+        shop = Shop(Stock(CATALOG), None, random.Random(1))
+        for number in (1, 2):
+            shop.next_round()
+            self.assertEqual(shop.state.moves_left, moves_in(number))
+            for count in range(1, 4):
+                lock = next(
+                    m for m in legal_moves(shop.state, CATALOG) if m.kind == "lock"
+                )
+                shop.apply(lock)
+                self.assertEqual(shop.state.moves_left, moves_in(number) - count)
+        self.assertEqual(shop_from(shop.state, shop.stock).moves_left, moves_in(2) - 3)
+        shop.state.moves_left = None  # as in a state from the server
+        self.assertEqual(shop_from(shop.state, shop.stock).moves_left, moves_in(2))
+
+    def test_players_that_follow_rules_end_their_turn_in_time(self):
+        for kind in (ShopPolicy, RoyalsPolicy):
+            shop = Shop(Stock(CATALOG), None, random.Random(1))
+            shop.run.next_gold = 1000
+            shop.next_round()
+            policy, count = kind(CATALOG, random.Random(1)), 0
+            while shop.moves_left and not shop.done:
+                moves = legal_moves(shop.state, CATALOG)
+                shop.apply(policy.choose(shop.state, moves))
+                count += 1
+            self.assertTrue(shop.done)
+            self.assertGreater(count, moves_in(1) // 2)
 
 
 class GameTest(unittest.TestCase):

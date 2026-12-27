@@ -201,8 +201,8 @@ states that the real server sent in recorded games and bot logs, it always had a
 move, within 10 ms.
 
 - The hero is picked at random: in training it was always dealt one.
-- A turn ends after 40 moves, as for the other bots. In the league 6 of 4,349 turns were
-  longer, all with about 1,000 gold or more (from the Holy Grail) to roll with.
+- A turn has as many moves as there is time for with a turn timer, 35 to 90, as for the other
+  bots: see [game.md](game.md#the-time-for-a-turn).
 - Without numpy or its network it stops before logging in.
 
 ## Limits

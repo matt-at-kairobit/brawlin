@@ -16,6 +16,12 @@ HAND_SLOTS = range(4)
 ROLL_COST = 1
 
 
+def moves_in(round: int) -> int:
+    """How many moves the time of a round is enough for in a game with a turn timer, at
+    one each second: see docs/game.md."""
+    return min(25 + 10 * max(round, 1), 90)
+
+
 @dataclass(frozen=True)
 class Move:
     kind: str  # buy, cast, sell, play, reposition, roll, lock, end turn, pick, skip

@@ -24,6 +24,7 @@ PLAYER = (
     "spell used", "one level", "next gold", "next xp", "cheaper", "kills", "consoled",
     "offer attack", "offer health", "monster attack", "puff attack", "puff health",
     "spells cast", "spell discount", "royals upgraded",
+    "moves left",
 )  # fmt: skip
 KINDS = (
     "hero", "board", "hand", "shop", "treasure",

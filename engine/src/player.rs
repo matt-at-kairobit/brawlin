@@ -252,9 +252,22 @@ pub struct Turn {
 }
 
 impl Turn {
-    /// Nothing is left to decide this round.
+    /// Nothing is left to decide this round, or no time for it: only for putting everyone
+    /// in their place, a lock and the end.
     pub fn is_ending(&self, shop: &Shop) -> bool {
-        self.round == shop.round && self.ending && shop.picks.is_empty()
+        let ending = self.round == shop.round && self.ending;
+        let short = || shop.moves_left <= shop.in_zone(Zone::Character).len() as i64 + 2;
+        shop.picks.is_empty() && (ending || short())
+    }
+
+    /// Forgets an earlier round.
+    fn begin(&mut self, shop: &Shop) {
+        if self.round != shop.round {
+            *self = Turn {
+                round: shop.round,
+                ..Turn::default()
+            };
+        }
     }
 
     /// The same turn after this choice, for someone who plays it out.
@@ -325,6 +338,8 @@ impl<'a> Mind<'a> {
     /// The best move. Nothing to choose from is a mistake of the caller.
     pub fn choose(&self, turn: &mut Turn, shop: &Shop) -> Move {
         if turn.is_ending(shop) {
+            turn.begin(shop);
+            turn.ending = true;
             return self.end(turn, shop);
         }
         let thought = self.think(turn, shop);
@@ -347,12 +362,7 @@ impl<'a> Mind<'a> {
 
     /// The move for a choice, which the turn then remembers.
     pub fn take(&self, turn: &mut Turn, shop: &Shop, choice: &Choice) -> Move {
-        if turn.round != shop.round {
-            *turn = Turn {
-                round: shop.round,
-                ..Turn::default()
-            };
-        }
+        turn.begin(shop);
         match choice.way {
             Way::EndTurn => {
                 turn.ending = true;

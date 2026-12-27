@@ -170,7 +170,7 @@ def state(shop: Shop, engine: Engine) -> list[int]:
     row += [shop.locked, shop.done, shop.spell_used, run.one_level]
     row += [run.next_gold, run.next_xp, run.cheaper, run.kills, run.consoled]
     row += [*run.offer_bonus, run.monster_attack, *run.puffs]
-    row += [run.spells_cast, run.spell_discount, run.royals_upgraded]
+    row += [run.spells_cast, run.spell_discount, run.royals_upgraded, shop.moves_left]
     row += [len(shop.spells), *map(number, shop.spells)]
     for found in (run.free_spells, run.finished_quests):
         row += [len(found), *sorted(names[name] for name in found)]

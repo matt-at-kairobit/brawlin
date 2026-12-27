@@ -199,9 +199,16 @@ pub struct Shop<'a> {
     pub spells: Vec<usize>,
     /// Characters, this round.
     pub bought: i64,
+    /// Whoever plays a game ends the turn when there are none.
+    pub moves_left: i64,
     /// The card just bought shares its slot.
     crowded: bool,
     last_id: Id,
+}
+
+/// How many moves the time of a round is enough for: see moves.py.
+pub fn moves_in(round: i64) -> i64 {
+    (25 + 10 * round.max(1)).min(90)
 }
 
 impl<'a> Shop<'a> {
@@ -224,11 +231,17 @@ impl<'a> Shop<'a> {
             spell_used: false,
             spells: vec![],
             bought: 0,
+            moves_left: moves_in(1),
             crowded: false,
             last_id: NO_CARD,
         };
         shop.begin();
         shop
+    }
+
+    /// The turn, or the time for it.
+    pub fn is_over(&self) -> bool {
+        self.done || self.moves_left == 0
     }
 
     // Chance
@@ -454,6 +467,7 @@ impl<'a> Shop<'a> {
             }
         }
         (self.done, self.spell_used, self.bought) = (false, false, 0);
+        self.moves_left = moves_in(self.round);
         self.spells.clear();
         self.income = (self.round + 1).min(MAX_GOLD);
         self.gold = self.income + self.run.next_gold + self.extra_income();
@@ -609,6 +623,7 @@ impl<'a> Shop<'a> {
             Act::Skip => self.answer(None, NO_CARD),
             Act::EndTurn => self.done = true,
         }
+        self.moves_left = (self.moves_left - 1).max(0);
         self.hurt();
         self.merge(NO_CARD);
     }

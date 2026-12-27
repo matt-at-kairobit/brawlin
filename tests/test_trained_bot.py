@@ -60,6 +60,18 @@ class TrainedBotTest(unittest.TestCase):
         self.assertIs(policy.model, shipped(learned.TRAINED))
         self.assertIn("training games", policy.model.about)
 
+    def test_it_knows_how_many_moves_it_has_left(self):
+        for bot in (kind(mock.Mock(), CATALOG) for kind in BOTS.values()):
+            if bot.strategy == "random":
+                continue
+            bot.state.phase, bot.state.round, bot._moves_this_turn = Phase.SHOP, 3, 26
+            seen = []
+            with mock.patch.object(
+                bot.policy, "choose", lambda state, _: seen.append(state.moves_left)
+            ):
+                TrainedBot._pick(bot, []) if bot.strategy == "ahead" else bot._pick([])
+            self.assertEqual(seen, [55 - 26], bot.strategy)
+
     def test_its_version_follows_its_network(self):
         self.assertEqual(BOTS["trained"].files, ("learned.py", "trained.npz"))
         self.assertNotEqual(harness.version(TrainedBot.files), harness.version())

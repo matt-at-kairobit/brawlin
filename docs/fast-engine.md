@@ -131,7 +131,9 @@ A search is compared line by line: every option, in one world, for one round or 
 The values differ by at most 0.0000004. For 2,585 of these lines the whole shop at the end was
 compared too, and it was always the same. Three more searches, all from made-up tables, met the
 impossible Papa Bear and stopped both engines. Of 11 rules broken on purpose, 10 were found.
-The other is which treasure is taken when a turn takes more than 40 moves.
+The other was which treasure is taken when a turn takes more than 40 moves, which can no longer
+happen: since then, lines have the [moves of a real turn](game.md#the-time-for-a-turn). With that
+limit, 4,677 more lines and 27,946 moves of turns with 1,000 gold were compared: 0 different.
 
 This says that the two engines agree, not that they are right: against the real server the shop
 is [98% the same](shop-engine.md).

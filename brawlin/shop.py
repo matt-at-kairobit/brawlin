@@ -23,7 +23,7 @@ from . import shop_cards
 from .abilities import doubled
 from .catalog import SUBTYPES, CardParams
 from .fight import Fighter, Side
-from .moves import BOARD_SLOTS, HAND_SLOTS, ROLL_COST, Move
+from .moves import BOARD_SLOTS, HAND_SLOTS, ROLL_COST, Move, moves_in
 from .protocol import Card, Player, Zone
 from .state import Choice, GameState, Phase
 
@@ -183,6 +183,7 @@ class Shop:
         self.spell_used = False  # no more spells this round
         self.spells: list[CardParams] = []  # cast this round, for the fight
         self.bought = 0  # characters, this round
+        self.moves_left = moves_in(1)  # Game ends the turn when there are none
         self.crowded = False  # the card just bought shares its slot
         self._ids = 0
         self.state = GameState()
@@ -278,6 +279,7 @@ class Shop:
                 shop_cards.transform(self, item, item.before)
                 item.before, item.new = None, False
         self.done, self.spell_used, self.spells, self.bought = False, False, [], 0
+        self.moves_left = moves_in(self.round)
         self.income = min(self.round + 1, MAX_GOLD)
         self.gold = self.income + self.run.next_gold + shop_cards.extra_income(self)
         if self.round > 1:
@@ -347,6 +349,7 @@ class Shop:
                 self.done = True
             case _:
                 raise ValueError(f"unknown move: {move.kind}")
+        self.moves_left = max(self.moves_left - 1, 0)
         shop_cards.hurt(self)
         self.merge()
         self.show()
@@ -576,7 +579,7 @@ class Shop:
         state, me = self.state, self.state.me
         state.phase = Phase.BRAWL if self.done else Phase.SHOP
         state.round, state.gold_per_turn = self.round, self.income
-        state.shop_locked = self.locked
+        state.shop_locked, state.moves_left = self.locked, self.moves_left
         hero = self.hero
         if hero and (me not in state.heroes or state.heroes[me].template != hero.uuid):
             item = Item(self.new_id(), hero, Zone.HERO, 0)
@@ -659,6 +662,8 @@ def shop_from(
     shop.state.me = state.me
     shop.round, shop.gold, shop.level = state.round, state.gold, state.level
     shop.health, shop.locked = state.health, state.shop_locked
+    left = state.moves_left
+    shop.moves_left = moves_in(state.round) if left is None else left
     shop.xp = state.player.experience
     shop.income, shop.spell_used = state.gold_per_turn, spell_used
     for card in state.cards.values():

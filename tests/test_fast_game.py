@@ -6,7 +6,8 @@ from brawlin.fast import LIBRARY, Engine
 from brawlin.fast_game import FastFought, FastGame, SameLuckGame
 from brawlin.fast_shop import moves, shown, state
 from brawlin.fight import Cards
-from brawlin.game import MAX_MOVES, MAX_ROUNDS
+from brawlin.game import MAX_ROUNDS
+from brawlin.moves import moves_in
 from brawlin.shop import Stock
 from tests.test_capture import CATALOG as CARDS
 
@@ -147,7 +148,9 @@ class FastGameTest(unittest.TestCase):
     def test_a_turn_and_a_game_come_to_an_end(self):
         both = self.both([Always("lock"), Always("end turn")], 1)
         self.assertEqual(both.slow.round, MAX_ROUNDS)
-        self.assertGreater(both.decisions, MAX_MOVES * (MAX_ROUNDS - 1))
+        # One locks until the time is up, the other ends its turns at once.
+        most = sum(moves_in(number) + 1 for number in range(1, MAX_ROUNDS + 1))
+        self.assertEqual(both.decisions, most)
 
     def test_everyone_can_move_at_once(self):
         game, orders = FastGame(self.engine, 3), FastGame(self.engine, 3)

@@ -41,6 +41,9 @@ A test does the same for made-up tables, and for the numbers that go into the fi
 layer. One thing is not told: the order in which the cards came to the table. The engine keeps
 it, but it is not shown to a player.
 
+The player's row also has the [moves left](game.md#the-time-for-a-turn) in this turn. Networks from
+before that was added do not fit any more.
+
 What other players have is not in it, as we decided for now. It would help late in a game: with
 three players left, the worst that can happen is third place.
 

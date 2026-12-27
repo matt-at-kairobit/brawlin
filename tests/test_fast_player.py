@@ -117,6 +117,17 @@ def some_shop(stock, rng):
     return shop
 
 
+def rich_shops(engine, stock, seed):
+    """A made-up table with far more gold than there is time for, in both engines."""
+    slow = some_shop(stock, random.Random(seed))
+    slow.run.next_gold = 1000
+    fast = FastShop(engine, seed=seed, numbers=state(slow, engine))
+    slow.rng = Luck(seed)
+    slow.next_round()
+    fast.next_round()
+    return slow, fast
+
+
 def play_some_shop(engine, stock, mind, model, seed, count=15):
     slow = some_shop(stock, random.Random(seed))
     fast = FastShop(engine, seed=seed, numbers=state(slow, engine))
@@ -154,6 +165,22 @@ class FastPlayerTest(unittest.TestCase):
         for seed in range(120):
             mind = self.minds[seed % 2]
             play_some_shop(self.engine, self.stock, *mind, seed)
+
+    def test_with_too_much_gold_it_still_ends_its_turn_in_time(self):
+        for seed in range(12):
+            slow, fast = rich_shops(self.engine, self.stock, seed)
+            twin, short = Twin(self.catalog, *self.minds[0]), 0
+            while slow.moves_left and not slow.done:
+                found, _ = moves(slow)
+                short += slow.moves_left <= len(slow.state.board) + 2
+                move = twin.choose(slow.state, found, fast)
+                if short > 1 and not slow.picks:
+                    self.assertIn(move.kind, ("reposition", "end turn"))
+                slow.apply(move)
+                fast.apply(found.index(move))
+                self.assertEqual(state(slow, self.engine), fast.state())
+            self.assertTrue(slow.done)
+            self.assertGreater(twin.decisions, 14)
 
     def test_it_can_finish_a_game(self):
         mind, _ = self.minds[0]

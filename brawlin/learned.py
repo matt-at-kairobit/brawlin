@@ -441,7 +441,8 @@ class LearnedPolicy(ShopPolicy):
         if state.round != self._round:
             self._new_round(state)
             self._ending = False
-        if self._ending and not state.choice:
+        if (self._ending or self._short(state)) and not state.choice:
+            self._ending = True
             return self._end(state, moves)
         found = [
             option

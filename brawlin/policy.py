@@ -98,6 +98,8 @@ class ShopPolicy:
             return self._pick(state, moves)
         if state.round != self._round:
             self._new_round(state)
+        if self._short(state):
+            return self._finish(state, moves)
         if move := self._play_from_hand(state, moves):
             return move
         values = self.values(state, moves)
@@ -106,6 +108,11 @@ class ShopPolicy:
             if best.kind != "roll" or not self._saving_for_triple(state):
                 return best
         return self._finish(state, moves)
+
+    def _short(self, state: GameState) -> bool:
+        """The time is only enough to put everyone in their place, lock and end."""
+        left = state.moves_left
+        return left is not None and left <= len(state.board) + 2
 
     def _new_round(self, state: GameState) -> None:
         self._round = state.round

@@ -23,7 +23,6 @@ from .shop import Shop, Stock
 from .shop_cards import NOT_HANDLED
 from .state import GameState
 
-MAX_MOVES = 300  # in one round; then the time is up
 MAX_ROUNDS = 40  # then health decides
 
 
@@ -111,9 +110,7 @@ class Game:
         if shop.round >= self.round:  # Skip, the Time Skipper sits out round 1
             return
         shop.next_round()
-        for _ in range(MAX_MOVES):
-            if shop.done:
-                return
+        while not shop.done and shop.moves_left:  # or the time is up
             moves = legal_moves(shop.state, self.stock.catalog)
             shop.apply(seat.player.choose(shop.state, moves))
 
