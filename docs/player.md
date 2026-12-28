@@ -112,10 +112,25 @@ It chose the same as before the repair in 92% of the decisions.
 | `searcher ahead of trained` | Improving: places better in the same games, and the margin |
 | `player ahead of trained` | The same without a search, also from quick games: this has to go up |
 | `searcher ahead of player` | Improving: what there is to learn from the search. Below 0, it harms |
+| `... ahead of champion` | The same two against the [champion](#the-champion), if there is one. Those against `trained` are then gone |
 | `waiting for games` | The share of the time that the learning had nothing to do |
 
 Everything is saved in `data/player.pt` with each line. The same command goes on from there until
 `--hours` have been trained in that stage.
+
+## The champion
+
+After the first long runs the player was more than two places ahead of `trained` and won about 88%
+of the games. A better player can hardly show there. So another large player can be the measure:
+
+    cp data/player-improved.pt data/champion.pt
+    python -m brawlin player improve --hours 12 --out data/player-fixed.pt --champion data/champion.pt
+    python -m brawlin duel player champion --player data/player-fixed.pt --champion data/champion.pt
+
+The champion never learns. In training it takes the two seats of the trained player in every game, so
+the player also learns against someone better. It can be added or changed when a run goes on, and
+starts at 0: a copy of the player is level with it. `trained` still finishes the turns in a search.
+Each process that plays keeps one more network on its GPU.
 
 ## Is the search still better than the player?
 
@@ -193,4 +208,4 @@ less than the warm-up.
 
 - The search finishes its turns with the small network, not with the large one, which would be
   much slower.
-- Opponents are only itself and the trained player. The other bots exist only in Python.
+- Opponents are only itself, the trained player and the champion. The other bots exist only in Python.

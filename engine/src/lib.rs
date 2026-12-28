@@ -7,6 +7,7 @@ pub mod chance;
 pub mod fight;
 pub mod game;
 mod places;
+pub mod placing;
 pub mod player;
 pub mod rate;
 pub mod search;
@@ -387,6 +388,37 @@ pub unsafe extern "C" fn shop_brawl(
         let end = brawl(one, other, seed, false);
         let winner = end.winner.map_or(-1, |winner| winner as i64);
         hand_over(&[winner, end.damage, end.attacks], out, 3)
+    })
+}
+
+/// Writes for each arrangement of `ours` the fights won minus those lost, on average, of
+/// `times` against each rival. An arrangement is as in placing.rs.
+///
+/// # Safety
+/// All shops must come from `shop_new`, `shop_load` or `game_shop`; there must be `count`
+/// rivals and `many` arrangements of 7 numbers, and `out` must hold `many` numbers.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn shop_places(
+    ours: *const Shop<'static>,
+    rivals: *const *const Shop<'static>,
+    count: usize,
+    layouts: *const [i64; SLOTS],
+    many: usize,
+    seed: u64,
+    times: u64,
+    out: *mut f64,
+) -> i64 {
+    let ours = &*ours;
+    let rivals: Vec<&Shop> = slice::from_raw_parts(rivals, count)
+        .iter()
+        .map(|&rival| &*rival)
+        .collect();
+    let layouts = slice::from_raw_parts(layouts, many);
+    guarded(|| {
+        let found = placing::worth(ours, &rivals, layouts, seed, times);
+        slice::from_raw_parts_mut(out, many).copy_from_slice(&found);
+        many as i64
     })
 }
 

@@ -87,8 +87,10 @@ def main() -> int:
     pupil.add_argument("--cards", default="data/cards.json")
     pupil.add_argument("--start", default="data/value.pt", help="a value network")
     pupil.add_argument("--out", default="data/player.pt")
+    frozen = "the player to beat, which stays as it is"
+    pupil.add_argument("--champion", help=f"{frozen}; without it, the trained one")
     test = commands.add_parser("duel", help="compare two ways to play")
-    sides = "searcher, player, network, critic or trained"
+    sides = "searcher, player, champion, network, critic or trained"
     test.add_argument("one", nargs="?", default="network", help=sides)
     test.add_argument("other", nargs="?", default="critic")
     test.add_argument("--games", type=int, default=400)
@@ -100,6 +102,7 @@ def main() -> int:
     test.add_argument("--cards", default="data/cards.json")
     test.add_argument("--network", default="data/value.pt")
     test.add_argument("--player", default="data/player.pt")
+    test.add_argument("--champion", default="data/champion.pt", help=frozen)
     trial = commands.add_parser("judge", help="test networks on new games")
     trial.add_argument("files", nargs="+", help="networks; the first plays")
     trial.add_argument("--games", type=int, default=160)
@@ -120,6 +123,7 @@ def main() -> int:
     look.add_argument("--cards", default="data/cards.json")
     look.add_argument("--network", default="data/value.pt")
     look.add_argument("--player", default="data/player.pt")
+    look.add_argument("--champion", default="data/champion.pt", help=frozen)
     sign_in = commands.add_parser("login", help="sign the bot's account in, once")
     for command in (play, sign_in):
         command.add_argument("--account", default=ACCOUNT, help="login token file")
@@ -341,7 +345,8 @@ def _player(args: argparse.Namespace) -> int:
         for now in player_training.train(
             args.stage, args.cards, args.out, args.hours, args.workers, args.device,
             [name for name in args.actors.split(",") if name], args.start,
-            batch=args.batch, check_games=args.check_games, **_search(args),
+            batch=args.batch, check_games=args.check_games, champion=args.champion,
+            **_search(args),
         ):  # fmt: skip
             print(", ".join(f"{k} {_short(v)}" for k, v in now.items()), flush=True)
     except (ImportError, OSError, NotBuilt, ValueError, RuntimeError) as error:
@@ -358,13 +363,17 @@ def _search(args: argparse.Namespace) -> dict:
     return {name: value for name, value in given.items() if value is not None}
 
 
+def _networks(args: argparse.Namespace) -> dict[str, str]:
+    return {name: getattr(args, name) for name in ("network", "player", "champion")}
+
+
 def _duel(args: argparse.Namespace) -> int:
     try:
         from . import duel
 
         for now in duel.duel(
             args.one, args.other, args.games, args.cards,
-            {"network": args.network, "player": args.player},
+            _networks(args),
             args.device, args.workers, args.first, **_search(args),
         ):  # fmt: skip
             line = ", ".join(f"{name} {_short(value)}" for name, value in now.items())
@@ -397,7 +406,7 @@ def _boards(args: argparse.Namespace) -> int:
 
         found, failed = boards.winners(
             args.side, args.games, args.cards,
-            {"network": args.network, "player": args.player},
+            _networks(args),
             args.against, args.device, args.workers, args.first,
         )  # fmt: skip
         for line in boards.report(found, args.show):

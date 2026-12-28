@@ -59,7 +59,11 @@ characters, and within 5 for spells, of which there are far fewer. At level 6:
 - The size of the shop depends on the round, not on the level: 3 characters in rounds 1
   and 2, 4 in rounds 3 to 6, 5 from round 7. There is one spell.
 - Any character up to our level is equally likely, except that those of level 6 turn up
-  0.7 times as often. Copies that we own make no difference.
+  0.7 times as often.
+- There is no shared pool that runs out. In 34,226 recorded offers from 191 games, characters
+  with 3 to 5 copies on the last seen boards of living opponents came up 0.98 ± 0.04 times as
+  often as others, and with as many copies of our own 0.95 ± 0.08 times (an upgraded one counts
+  as 3). A pool of 30 copies of each or fewer does not fit; a very large one cannot be ruled out.
 - A quest character is not offered while we have it, nor after its quest is finished.
   Spells that give experience are not offered at level 6.
 - A locked shop keeps its cards and fills the gaps. Rolling unlocks it.

@@ -197,6 +197,18 @@ def tidy(state: Sequence[int]) -> list[int]:
     return [*state[:start], *between, *state[row.at :]]
 
 
+def cards_at(state: Sequence[int]) -> tuple[int, int]:
+    """Where the cards of a state start, right after their number, and how many numbers
+    each has: which card, its zone, those of ITEM, and what it was before."""
+    row = _Row(state)
+    row.take(1 + len(PLAYER))
+    for _ in range(3):
+        row.listed()
+    row.take(5 * row.one())
+    row.one()
+    return row.at, 3 + len(ITEM)
+
+
 def _named(engine: Engine) -> dict[int, int]:
     """The first card with each name, by the numbers of the engine."""
     if not hasattr(engine, "_first_named"):

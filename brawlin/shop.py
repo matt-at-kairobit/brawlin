@@ -550,6 +550,12 @@ class Shop:
             fighter.attack += extra[0]
             fighter.health += extra[1]
             fighter.full = fighter.health
+        if any(fighter.name == "Shoulder Faeries" for fighter in fighters):
+            shown = self.stats()  # what they copy counts for the whole fight
+            for item, f in zip(self.zone(Zone.CHARACTER).values(), fighters, strict=True):
+                if f.name == "Shoulder Faeries":
+                    f.attack, f.health = shown[item.id]
+                    f.full = f.health
         return side
 
     def _fighter(self, item: Item) -> Fighter:

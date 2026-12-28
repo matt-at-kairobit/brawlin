@@ -10,8 +10,9 @@ Kinds of players:
     network      the same, judged by the value network
     player       the large network of player.py, without a search
     searcher     the player with a search, judged by itself: what it learns from
+    champion     another large player that stays as it is: the one to beat
 
-`play` can keep decisions to learn from. Needs torch only for the last three.
+`play` can keep decisions to learn from. Needs torch only for the last four.
 See docs/player.md.
 """
 
@@ -31,7 +32,7 @@ from .learned import KINDS, TRAINED, shipped
 from .tokens import Tokens, about, tokens
 from .value_games import LOOSE, Positions
 
-SIDES = "trained", "critic", "network", "player", "searcher"
+SIDES = "trained", "critic", "network", "player", "searcher", "champion"
 SEATS = 8
 LEAST = 0.08  # as in ahead.py: how likely an option must be to be tried
 MOST = 3
@@ -46,7 +47,7 @@ SEARCHED = 0.5  # of the decisions; for the others it plays without
 
 _mind = _search = None  # in each process
 _tries, _beta = TRIES, BETA
-_nets: dict = {}  # "network" and "player": who to ask
+_nets: dict = {}  # "network", "player" and "champion": who to ask
 
 
 @dataclass(frozen=True)
@@ -128,8 +129,8 @@ def prepare(
     tries: int = TRIES,
     beta: float = BETA,
 ) -> None:
-    """`networks` has files for "network" (value.py) and "player" (player.py). `tries` and
-    `beta` are for the search of `searcher`."""
+    """`networks` has files for "network" (value.py), and for "player" and "champion"
+    (player.py). `tries` and `beta` are for the search of `searcher`."""
     global _mind, _search, _tries, _beta
     _tries, _beta = tries, beta
     engine = Engine(catalog.load(cards))
@@ -143,10 +144,11 @@ def prepare(
         from .value import Judge
 
         _nets["network"] = Judge.load(path, engine, device)
-    if path := networks.get("player"):
-        from .player import Player
+    for name in ("player", "champion"):
+        if path := networks.get(name):
+            from .player import Player
 
-        _nets["player"] = Player.load(path, engine, device)
+            _nets[name] = Player.load(path, engine, device)
 
 
 def check_search(tries: int, beta: float) -> None:
@@ -233,13 +235,13 @@ def _round(going: _Going, seat: int, record: Record | None, loose: int) -> Gener
 def _decided(going, seat, side, turn, shop, rng, keep) -> Generator:
     """The option to play, by its row, and the chances of all."""
     match, seen, rows = going.match, None, None
-    if side in ("player", "searcher"):
+    if side in ("player", "searcher", "champion"):
         rows = turn.options(shop)
         if len(rows) == 1:
             return 0, [1.0]
         seen = tokens(shop.state(), shop.shown(), _mind.engine)
         rows = about(rows, seen)
-        chances = yield "player", (seen, rows)
+        chances = yield "champion" if side == "champion" else "player", (seen, rows)
         first = best = best_kind(rows, chances)
         tried = [first]
         if side == "searcher":
@@ -355,9 +357,9 @@ def _answers(asked: dict[str, list]) -> dict:
     found = {}
     for kind, questions in asked.items():
         keys, what = zip(*questions, strict=True)
-        if kind == "player":
+        if kind in ("player", "champion"):
             seen, rows = zip(*what, strict=True)
-            answers = _nets["player"].decide(Decisions.of(seen, rows))
+            answers = _nets[kind].decide(Decisions.of(seen, rows))
             found |= dict(zip(keys, answers, strict=True))
         else:
             judge = _nets[kind.removeprefix("judge ")]

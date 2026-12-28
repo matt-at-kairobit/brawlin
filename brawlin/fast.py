@@ -371,6 +371,10 @@ def _open(path: str | Path) -> ctypes.CDLL:
         exact, ctypes.POINTER(shop), size,
     )  # fmt: skip
     library.search_run.restype = count
+    library.shop_places.argtypes = (
+        shop, ctypes.POINTER(shop), size, numbers, size, seed, seed, exact,
+    )  # fmt: skip
+    library.shop_places.restype = count
     others = library.shop_next_round, library.shop_choices, library.shop_apply
     for function in (*readers, *others, library.shop_brawl, library.shop_speed):
         function.restype = count

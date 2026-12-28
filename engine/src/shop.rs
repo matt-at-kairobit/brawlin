@@ -962,6 +962,16 @@ impl<'a> Shop<'a> {
             fighter.health += extra.1;
             fighter.full = fighter.health;
         }
+        let copies = |fighter: &Fighter| self.cards.all[fighter.card].name == Name::ShoulderFaeries;
+        if found.iter().any(copies) {
+            // What they copy counts for the whole fight.
+            let shown = self.stats();
+            for (id, fighter) in ids.iter().zip(&mut found).filter(|(_, f)| copies(f)) {
+                let at = self.items.iter().position(|item| item.id == *id);
+                (fighter.attack, fighter.health) = shown[at.expect("a card")];
+                fighter.full = fighter.health;
+            }
+        }
         let hand = self.ours().into_iter().map(|id| self.item(id));
         let hand = hand
             .filter(|item| item.zone == Zone::Hand)

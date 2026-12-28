@@ -88,6 +88,28 @@ class NetworkTest(unittest.TestCase):
         self.assertEqual(list(last["changed"]), ["critic", "network"])
 
 
+    def test_a_player_against_a_champion(self):
+        engine = Engine(catalog.load(CARDS))
+        with tempfile.TemporaryDirectory() as folder:
+            paths = {name: Path(folder) / f"{name}.pt" for name in ("player", "champion")}
+            for seed, name in enumerate(paths):
+                torch.manual_seed(seed)
+                player = Player.new(engine, Size(16, 1, 2))
+                torch.manual_seed(seed)
+                torch.nn.init.normal_(player.network.score.weight)
+                player.save(paths[name])
+
+            def ahead(networks):
+                sides = "player", "champion"
+                *_, last = duel.duel(*sides, 4, CARDS, networks, workers=1)
+                self.assertEqual((last["games"], last["failed"]), (4, 0))
+                return last["places ahead"], last["margin"], last["wins"]
+
+            # With both seats taken by the same one, nobody is ahead in any pair of games.
+            same = dict.fromkeys(paths, paths["player"])
+            self.assertEqual(ahead(same), (0, 0, 0.5))
+            self.assertNotEqual(ahead(paths), (0, 0, 0.5))
+
     def test_the_search_can_have_other_settings(self):
         engine = Engine(catalog.load(CARDS))
         player = Player.new(engine, Size(16, 1, 2))

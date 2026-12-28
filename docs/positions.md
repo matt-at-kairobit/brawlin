@@ -46,4 +46,4 @@ The old rules only moved Ranged and Support to the back row and left the front a
 - Treasures and heroes that care about places are ignored, such as Magic Sword +100 and
   Sting (first character), The Singing Sword (front row) and Horn of Olympus.
 - It does not look at the next opponent.
-- Trying the best few arrangements in the fight engine could do better than fixed rules.
+- A network that learned from fights does better, but is not in use yet: see [placing.md](placing.md).

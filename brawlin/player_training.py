@@ -36,6 +36,8 @@ RATE = {"copy": 3e-4, "repair": 2e-4, "improve": 1e-4}
 FIRST_SEED = {"copy": 1 << 33, "improve": 2 << 33, "repair": 3 << 33}
 KEEP = 0.2  # of the decisions of a copied game
 CHECK_KEEP = 0.05
+# Two seats are for one that stays as it is, to see how the player gets ahead: the
+# champion if there is one, and the trained player otherwise.
 CAST = ("searcher",) * 5 + ("player",) + ("trained",) * 2
 # How a game ends is one thing to learn for each player in it, however many decisions it
 # has. So most of that comes from many quick games, in which nobody searches.
@@ -76,12 +78,21 @@ def improving(seeds: Sequence[int], cast: Sequence[str], each: int | None = EACH
     return self_play.improving(seeds, cast, each)
 
 
-def quick(seeds: Sequence[int], loose: int, repair: bool):
+def against(cast: Sequence[str], champion: bool) -> tuple[str, ...]:
+    """The same players, with the champion for the trained one."""
+    return tuple(
+        "champion" if champion and side == "trained" else side for side in cast
+    )
+
+
+def quick(
+    seeds: Sequence[int], loose: int, repair: bool, cast: Sequence[str] = QUICK_CAST
+):
     """To mend how it judges, it goes on playing as it did at the start."""
     if not repair:
         _renew()
     each = EACH_REPAIR if repair else EACH
-    return self_play.quick(seeds, QUICK_CAST, each, loose)
+    return self_play.quick(seeds, cast, each, loose)
 
 
 def _renew() -> None:
@@ -97,12 +108,15 @@ class Players:
 
     def __init__(
         self, stage: str, cards, path, workers: int, devices: Sequence[str], first: int,
-        tries: int = TRIES, beta: float = BETA,
+        tries: int = TRIES, beta: float = BETA, champion: str | Path | None = None,
     ):  # fmt: skip
         for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
             os.environ.setdefault(name, "1")
         self.stage, self.workers, self.next = stage, workers, first
         networks = {} if stage == "copy" else {"player": path}
+        if champion:
+            networks["champion"] = champion
+        self.champion = champion is not None
         devices = list(devices)[:workers]
         count = len(devices)
         self.sizes = [workers // count + (n < workers % count) for n in range(count)]
@@ -152,10 +166,11 @@ class Players:
         if kind == "copied":
             job = pool.submit(copying, seeds, KEEP)
         elif kind == "searched":
-            job = pool.submit(improving, seeds, CAST)
+            job = pool.submit(improving, seeds, against(CAST, self.champion))
         else:
             loose = LOOSE * (kind == "loose")
-            job = pool.submit(quick, seeds, loose, self.stage == "repair")
+            cast = against(QUICK_CAST, self.champion)
+            job = pool.submit(quick, seeds, loose, self.stage == "repair", cast)
         self.jobs[job] = at, kind
 
     def _back(self) -> tuple[Decisions | None, list[Match], str]:
@@ -273,18 +288,27 @@ def train(
     report: float = REPORT,
     tries: int = TRIES,
     beta: float = BETA,
+    champion: str | Path | None = None,
 ) -> Iterator[dict]:
     """Learn until this stage has taken so long in all, and go on from the file if there
     is one. A new player starts with the value network of `start`, if given. The games
     are played on `actors`, or else on `device`. To improve, the search tries each option
     in `tries` worlds, and `beta` is how much a better value counts. Both may change when
-    it goes on."""
+    it goes on, and so may the `champion`: the file of another player, who takes two
+    seats in every game instead of the trained one."""
     self_play.check_search(tries, beta)
     if stage not in STAGES:
         raise ValueError(f"the stages are {', '.join(STAGES)}")
     path, engine = Path(path), Engine(catalog.load(cards))
     if stage != "copy" and not path.exists():
         raise ValueError(f"there is no {path} yet: let it copy first")
+    if champion:
+        if stage == "copy":
+            raise ValueError("a player that copies plays no games of its own")
+        if not Path(champion).exists():
+            raise ValueError(f"there is no {champion}")
+        if Path(champion).resolve() == path.resolve():
+            raise ValueError("the champion has to be another file, that stays as it is")
     player = _start(path, start, engine, size, device)
     about = player.about
     if about["stage"] != stage:
@@ -300,7 +324,9 @@ def train(
         steps.load_state_dict(player.steps)
     first = FIRST_SEED[stage] + about.get("earlier", 0)
     next, actors = first + about["games"], actors or [device]
-    players = Players(stage, cards, path, workers, actors, next, tries, beta)
+    players = Players(
+        stage, cards, path, workers, actors, next, tries, beta, champion
+    )  # fmt: skip
     with players as games:
         check = games.for_checks(check_games) if stage == "copy" else None
         if check:
@@ -377,7 +403,10 @@ def _played(matches: Sequence[Match]) -> dict:
     if looked:
         changed = sum(match.changed.get("searcher", 0) for match in matches)
         now["changed by search"] = round(changed / looked, 3)
-    pairs = ("searcher", "trained"), ("player", "trained"), ("searcher", "player")
+    pairs = [
+        (side, still) for still in ("champion", "trained") for side in ("searcher", "player")
+    ]
+    pairs.append(("searcher", "player"))
     for side, other in pairs:
         if found := ahead(matches, side, other):
             now[f"{side} ahead of {other}"] = "{:.2f} +/- {:.2f}".format(*found)

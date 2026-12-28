@@ -402,6 +402,13 @@ class PlayerTest(unittest.TestCase):
         self.assertEqual(kinds("improve"), {"searched": 2, "quick": 4, "loose": 4})
         self.assertEqual(kinds("repair"), {"quick": 5, "loose": 5})
 
+    def test_the_champion_takes_the_seats_of_the_trained_one(self):
+        for cast in (player_training.CAST, player_training.QUICK_CAST):
+            self.assertEqual(player_training.against(cast, False), cast)
+            other = player_training.against(cast, True)
+            self.assertEqual(other[-3:], ("player", "champion", "champion"))
+            self.assertEqual((len(other), "trained" in other), (8, False))
+
     def test_how_far_one_side_is_ahead(self):
         sides = ["searcher"] * 4 + ["trained"] * 4
         matches = [Match(n, sides, tuple(range(8))) for n in range(3)] + [Match(9, sides)]
@@ -447,6 +454,21 @@ class PlayerTest(unittest.TestCase):
                 self.assertIn("surprise, new games", line)
             with self.assertRaisesRegex(ValueError, "at least one world"):
                 train("improve", 1, tries=0)
+            champion = Path(folder) / "champion.pt"
+            with self.assertRaisesRegex(ValueError, "there is no"):
+                train("improve", 1, champion=champion)
+            champion.write_bytes(path.read_bytes())
+            before_it = champion.read_bytes()
+            with self.assertRaisesRegex(ValueError, "another file"):
+                train("improve", 1, champion=path)
+            with self.assertRaisesRegex(ValueError, "no games of its own"):
+                train("copy", 1, champion=champion)
+            with mock.patch.object(player_training, "GAMES", 2):
+                seconds = kept().about["seconds"] + 3
+                *_, beaten = train("improve", seconds, tries=2, champion=champion)
+            self.assertIn("player ahead of champion", beaten)
+            self.assertNotIn("player ahead of trained", beaten)
+            self.assertEqual(champion.read_bytes(), before_it)
             with mock.patch.object(player_training, "GAMES", 1):
                 played, repaired = kept().about, train("repair", 4)
             self.assertIn("agrees", repaired[-1])

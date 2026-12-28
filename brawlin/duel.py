@@ -20,7 +20,10 @@ import numpy as np
 from . import self_play
 from .self_play import BETA, SEATS, SIDES, TRIES, Match
 
-NEEDS = {"network": "network", "player": "player", "searcher": "player"}
+NEEDS = {
+    "network": "network", "player": "player", "searcher": "player",
+    "champion": "champion",
+}  # fmt: skip
 AT_ONCE = 8  # pairs of games in one job, which ask the network together
 
 
@@ -64,7 +67,7 @@ def duel(
     beta: float = BETA,
 ) -> Iterator[dict]:
     """Tells after every job how far `one` is ahead so far. `networks` has files for
-    "network" and "player"; those that nobody needs are not read. A searcher tries each
+    "network", "player" and "champion"; those that nobody needs are not read. A searcher tries each
     option in `tries` worlds, and `beta` is how much a better value counts."""
     self_play.check_search(tries, beta)
     if one == other or not {one, other} <= set(SIDES):
