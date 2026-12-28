@@ -251,7 +251,8 @@ def explained(guesses: np.ndarray, positions: Positions) -> dict[str, float]:
         part = (positions.rounds >= first) & (positions.rounds <= last)
         if part.sum() > 1:
             off = np.mean((guesses[part] - ends[part]) ** 2)
-            found[name] = float(1 - off / np.var(ends[part]))
+            spread = np.var(ends[part])  # none if all ended the same
+            found[name] = float(1 - off / spread) if spread else float("nan")
     return found
 
 

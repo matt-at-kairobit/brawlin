@@ -100,6 +100,23 @@ With 4 worlds, luck decided too often. The player averages that out over many de
 how it got past its own search. If it stops again with 16, the next suspect is the small network:
 it finishes the turns, and may not know how to go on from what the player does.
 
+## Does it learn its games by heart?
+
+    python -m brawlin judge data/player.pt data/player-copy.pt data/value.pt --device cuda:0,cuda:1
+
+Every game that it learns from gives hundreds of decisions with the same end, and each is used
+three times. So `surprise, places` in the training can fall because the network remembers the
+games. Then it judges new positions worse, and with them the search.
+
+The first file plays new games, with the seats and the search of the training. Then all files say
+how these will end:
+
+- `surprise, places` is the number of the training, but for games that are new. If it is much
+  higher here, the network remembers.
+- `against the first` compares the others with the first one in the same games. If an older network
+  is less surprised, training has made the judge worse.
+- `only the round` knows how often each place follows in each round of these games, and nothing else.
+
 ## Looking at its boards
 
     python -m brawlin boards player --games 200 --device cuda:0

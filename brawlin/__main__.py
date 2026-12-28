@@ -1,7 +1,7 @@
 """python -m brawlin <command>
 
 catalog <sharedassets1.assets> | log <capture, recording or bot log>
-login | play | stats | league | learn | train | value | player | duel | boards
+login | play | stats | league | learn | train | value | player | duel | boards | judge
 """
 
 import argparse
@@ -100,6 +100,15 @@ def main() -> int:
     test.add_argument("--cards", default="data/cards.json")
     test.add_argument("--network", default="data/value.pt")
     test.add_argument("--player", default="data/player.pt")
+    trial = commands.add_parser("judge", help="test networks on new games")
+    trial.add_argument("files", nargs="+", help="networks; the first plays")
+    trial.add_argument("--games", type=int, default=160)
+    trial.add_argument("--first", type=int, default=0, help="for games not played before")
+    trial.add_argument("--tries", type=int, help="worlds for each option of the search")
+    trial.add_argument("--beta", type=float, help="how much their values count")
+    trial.add_argument("--device", default="cpu", help="cuda:0, or cuda:0,cuda:1 for two")
+    trial.add_argument("--workers", type=int, default=league.WORKERS)
+    trial.add_argument("--cards", default="data/cards.json")
     look = commands.add_parser("boards", help="the boards that win")
     look.add_argument("side", nargs="?", default="player", help=sides)
     look.add_argument("--against", help="on four of the eight seats")
@@ -138,6 +147,8 @@ def main() -> int:
         return _value(args)
     if args.command == "player":
         return _player(args)
+    if args.command == "judge":
+        return _judge(args)
     if args.command == "boards":
         return _boards(args)
     if args.command == "duel":
@@ -359,6 +370,22 @@ def _duel(args: argparse.Namespace) -> int:
             line = ", ".join(f"{name} {_short(value)}" for name, value in now.items())
             print(f"{args.one} against {args.other}: {line}", flush=True)
     except (ImportError, FileNotFoundError, ValueError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _judge(args: argparse.Namespace) -> int:
+    try:
+        from . import judging
+
+        result = judging.judged(
+            args.files, args.games, args.cards, args.device.split(","), args.workers,
+            args.first, **_search(args),
+        )  # fmt: skip
+        for line in judging.report(result):
+            print(line)
+    except (ImportError, OSError, NotBuilt, ValueError, RuntimeError) as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 1
     return 0
