@@ -89,14 +89,19 @@ rules were worked out from these same recordings, so expect slightly less on new
 - Southern Siren and Phoenix Feather copy a character without the bonuses of the board it
   stood on. Juliet comes back with them. Mirror Mirror makes a plain 1/1.
 
+**Mordred** brings a copy of the leftmost character of the hand, as it is there, when the
+first of our characters dies. The original stays in the hand. The hand of an opponent is
+never shown, so in a recording only our own Mordred can be right. **Mihri** gives Royals
++1/+2 for each Royal upgraded so far, those summoned in the fight too.
+
 **The loser** takes the winner's level, plus 1 for each survivor, or 3 for an upgraded
 one.
 
 ## What is missing
 
 `unknown(side)` names cards that matter in a fight and that the engine ignores: Monster
-Book, Deck of Many Things and The 9th Book of Merlin (random spells), Ambrosia, Captain
-Croc, Mordred and Mihri, King Lion.
+Book, Deck of Many Things and The 9th Book of Merlin (random spells), Ambrosia and Captain
+Croc.
 
 Least certain among the others are The World Tree (13 of 22 fights the same), Phoenix
 Feather (5 of 9), and Juliet and Friendly Spirit (about 3 in 4).

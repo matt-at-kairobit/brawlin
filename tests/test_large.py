@@ -133,6 +133,42 @@ class LargePolicyTest(unittest.TestCase):
         policy._new_round(state)
         self.assertEqual((policy._spells, policy._bought), ([], 0))
 
+    def test_heroes_it_never_trained_with_count_as_average(self):
+        stock = Stock(self.cards)
+        found = [h for h in stock.pool["Hero"] if h.name in large.UNTRAINED]
+        self.assertEqual(len(found), len(large.UNTRAINED))
+        average = sum(self.brain.heroes.values()) / len(self.brain.heroes)
+        for hero in found:
+            self.assertNotIn(hero.uuid, self.brain.heroes)
+            self.assertAlmostEqual(self.brain.expected(hero.uuid), average)
+
+    def test_it_remembers_what_its_hero_depends_on(self):
+        stock = Stock(self.cards)
+        names = "The Fates", "The Sphinx", "Mask", "Mihri, King Lion"
+        heroes = [next(h for h in stock.pool["Hero"] if h.name == n) for n in names]
+        same = Counter()
+        policies = [LargePolicy(self.cards, random.Random(n), self.brain) for n in range(4)]
+        game = Game(stock, Cards(self.cards), policies, random.Random(6), heroes)
+        for policy, seat in zip(policies, game.seats, strict=True):
+            made = policy._shop
+
+            def checked(state, made=made, seat=seat):
+                shop, name = made(state), seat.shop.hero.name
+                fates = [
+                    [gift.params for gift in run.gifts if gift.level < 0]
+                    for run in (shop.run, seat.shop.run)
+                ]
+                self.assertEqual(*fates, name)
+                self.assertEqual(shop.run.free_spells, seat.shop.run.free_spells, name)
+                same[name] += bool(fates[1] or shop.run.free_spells)
+                return shop
+
+            policy._shop = checked
+        for _ in range(8):
+            game.play_round()
+        self.assertGreater(same["The Fates"], 10)
+        self.assertGreater(same["The Sphinx"], 0)
+
     @unittest.skipUnless(RECORDINGS, "no recordings")
     def test_has_a_legal_move_for_what_the_server_really_sends(self):
         found, asked, failed = Counter(), 0, 0
@@ -217,13 +253,20 @@ class LargeBotTest(unittest.TestCase):
             bot._pick([])
         self.assertEqual(seen, [55 - 26])
 
-    def test_a_hero_is_chosen_by_chance(self):
+    def test_it_takes_the_hero_that_it_expects_most_of(self):
         kind = LargeBot.using(CATALOG, *self.files)
         bot = kind(mock.Mock(), CATALOG, random.Random(1))
         self.assertIsInstance(bot.policy, LearnedPolicy)
-        one, other, skip = Move("pick", ()), Move("pick", (), slot=1), Move("skip", ())
-        found = {bot._pick([one, other, skip]).slot for _ in range(40)}
-        self.assertEqual(found, {one.slot, other.slot})
+        cards = [mock.Mock(template=n) for n in (30, 31, 99)]
+        catalog_ = {n: mock.Mock() for n in (30, 31, 99)}
+        moves = [Move("skip", ()), *(Move("pick", (), card) for card in cards)]
+        with (
+            mock.patch.object(bot.policy, "catalog", catalog_),
+            mock.patch.object(bot.policy.brain, "heroes", {30: 5.0, 31: 4.0}),
+        ):
+            self.assertIs(bot._pick(moves).card, cards[1])
+            self.assertIs(bot._pick([moves[0], moves[1], moves[3]]).card, cards[2])
+            self.assertEqual(bot._pick(moves[:2]).kind, "pick")
 
 
 if __name__ == "__main__":

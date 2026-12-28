@@ -136,6 +136,8 @@ def bonus(fight: Fight, f: Fighter) -> tuple[int, int]:
         add(*_constant(side.hero, f))
         if side.is_hero("Fallen Angel"):
             add(2 * side.angels[0], 2 * side.angels[1])
+        if side.is_hero("Mihri, King Lion") and f.is_a("Royal"):
+            add(side.royals, 2 * side.royals)
     if f.slot < 7:  # only on the board
         for each in fight.sides:
             add(5, 0, each.count("Eye of Ares"))
@@ -635,6 +637,10 @@ def died(fight: Fight, f: Fighter) -> None:
                 target = fight.pick("damage", None, options)
                 if fight.damage(target, 3) and target.health > 0:
                     survived(fight, target)
+    if side.is_hero("Mordred") and side.hand and "Mordred" not in side.used:
+        side.used.add("Mordred")
+        first = side.hand[0]  # which stays in the hand too
+        fight.summon(side, first.params, f.slot, (first.attack, first.health))
     flying = next((card for card in side.hand if card.name == "Time Flies"), None)
     if flying and len(side.board) < 7:
         side.hand.remove(flying)
@@ -829,7 +835,7 @@ HANDLED = (
     | {"Doombreath", "Wand of Weirding", "Lightning Dragon", "Time Flies"}
     | {"Rotten Appletree", "Medusa", "The White Stag", "Oni Tyrant"}
     | {"Copycat", "Soltak Ancient", "Dubly", "Triply", "Burn Beard", "Angry"}
-    | {"Trojan Donkey"}
+    | {"Trojan Donkey", "Mordred", "Mihri, King Lion"}
     | {"Darkwood Creeper", "Water Wraith", "Bearded Vulture", "Queen of Hearts"}
     | {"Court Wizard", "Shadow Assassin", "Riverwish Mermaid", "Eye of Ares"}
     | {"Evil Eye", "Horn of Olympus", "Sword of Fire and Ice", "Ring of Thunder"}

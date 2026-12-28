@@ -250,8 +250,14 @@ to someone else, and then the wins are counted too.
     python -m brawlin play --strategy player --player data/player.pt --placer data/placer.pt
 
 The first command [needs no server](practice.md). The second plays Practice games on it, by the same
-rules as the other bots ([win-rate.md](win-rate.md)). It chooses without a search, and the hero by
-chance.
+rules as the other bots ([win-rate.md](win-rate.md)). It chooses without a search.
+
+It takes the hero with which the player itself expects the best place, on average over 32 first
+shops. The player learned that from its own games, in which heroes are dealt by chance. Six heroes
+came to the engine later (The Fates, Mordred, Mad Catter, Mihri, Apocalypse and The Sphinx) and are
+in none of the games of the networks so far: those count as average, until a network has trained with
+them (`UNTRAINED` in `large.py`). It never skips the choice, because the server
+then gives Iggy, the hero of the tutorial.
 
 [`large.py`](../brawlin/large.py) turns what the server shows into a shop of the engine. Some things
 that the network sees are never shown. The bot remembers the spells and purchases of the round, and

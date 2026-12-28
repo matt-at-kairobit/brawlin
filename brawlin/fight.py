@@ -122,8 +122,9 @@ class Side:
     treasures: list[CardParams] = field(default_factory=list)
     spells: list[CardParams] = field(default_factory=list)
     hero: CardParams | None = None
-    hand: list[Fighter] = field(default_factory=list)  # only Time Flies matters
+    hand: list[Fighter] = field(default_factory=list)  # for Time Flies and Mordred
     monsters: int = 0  # attack The Chupacabra gave to all Monsters before this fight
+    royals: int = 0  # upgraded so far, for Mihri
 
     def __post_init__(self):
         self.board: dict[int, Fighter] = {f.slot: f for f in self.fighters}

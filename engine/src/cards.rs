@@ -121,6 +121,7 @@ names! {
     Zippee = "Zippee the Zombee", MorganLeFay = "Morgan le Fay", KingMidas = "King Midas",
     WonderWaddle = "Wonder Waddle", HoardDragon = "Hoard Dragon",
     SirGalahad = "Sir Galahad", Merlin = "Merlin", Mihri = "Mihri, King Lion",
+    Mordred = "Mordred", MadCatter = "Mad Catter", Apocalypse = "Apocalypse",
 }
 
 pub const NAME_COUNT: usize = NAMES.len() + 1;

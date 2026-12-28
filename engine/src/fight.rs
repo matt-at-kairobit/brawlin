@@ -97,6 +97,7 @@ pub struct Used {
     pub phoenix: bool,
     pub reduplicator: bool,
     pub muerte: bool,
+    pub mordred: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -117,6 +118,8 @@ pub struct Side {
     pub spoils: Spoils,
     /// Attack that The Chupacabra gave to all Monsters before this fight.
     pub monsters: i64,
+    /// Upgraded so far, for Mihri.
+    pub royals: i64,
     pub summoned: i64,
     /// Where and who attacked last.
     pub last: (i64, usize),
@@ -175,6 +178,7 @@ impl Side {
             fallen: 0,
             spoils: Spoils::default(),
             monsters: 0,
+            royals: 0,
             summoned: 0,
             last: (-1, NOBODY),
             angels: (false, false),

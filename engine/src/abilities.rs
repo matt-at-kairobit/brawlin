@@ -148,6 +148,9 @@ impl Fight<'_> {
             if side.hero == Name::FallenAngel {
                 add((2 * side.angels.0 as i64, 2 * side.angels.1 as i64), 1);
             }
+            if side.hero == Name::Mihri && self.is_a(f, tribe::ROYAL) {
+                add((side.royals, 2 * side.royals), 1);
+            }
         }
         if me.slot < SLOTS {
             for each in &self.sides {
@@ -805,6 +808,13 @@ impl Fight<'_> {
         if self.is_a(f, tribe::EVIL) {
             for _ in 0..self.sides[side].count(Name::AncientSarcophagus) {
                 self.strike(1 - side, 3);
+            }
+        }
+        if self.sides[side].hero == Name::Mordred && !self.sides[side].used.mordred {
+            // Who comes stays in the hand too.
+            if let Some(first) = self.sides[side].hand.first().cloned() {
+                self.sides[side].used.mordred = true;
+                self.summon(side, first.card, slot, Some((first.attack, first.health)));
             }
         }
         let flying =

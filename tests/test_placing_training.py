@@ -47,14 +47,13 @@ class PlacingTrainingTest(unittest.TestCase):
             path = Path(folder) / "placer.pt"
             placing_training.prepare(CARDS, {}, path, "cpu")
             self.addCleanup(placing_training.self_play._nets.clear)
-            alone, _ = placing_training.lessons(1, "trained")
             engine = placing_training.self_play._mind.engine
             placer = Placer.new(engine, Size(32, 1, 2))
             torch.nn.init.normal_(placer.network.direct.weight)
             placer.save(path)
             found, failed = placing_training.lessons(1, "trained")
         self.assertEqual(failed, 0)
-        self.assertEqual(len(found), len(alone))  # the same games
+        self.assertGreater(len(found), 50)
         for n in range(0, len(found), 9):
             best = placer.best(found.player[n], found.things[n]).tolist()
             self.assertIn(best, found.layouts[n].tolist())

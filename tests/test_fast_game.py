@@ -145,6 +145,13 @@ class FastGameTest(unittest.TestCase):
         heroes = [next(h for h in self.stock.pool["Hero"] if h.name == n) for n in names]
         self.both([Lively(n) for n in range(4)], 5, heroes)
 
+    def test_heroes_with_rules_of_their_own(self):
+        names = "The Fates", "Mordred", "Mad Catter", "Mihri, King Lion", "Apocalypse"
+        names += "The Sphinx", "Mask", "The Fates"
+        heroes = [next(h for h in self.stock.pool["Hero"] if h.name == n) for n in names]
+        for seed in (20, 21):
+            self.both([Lively(f"{seed} {n}") for n in range(8)], seed, heroes)
+
     def test_a_turn_and_a_game_come_to_an_end(self):
         both = self.both([Always("lock"), Always("end turn")], 1)
         self.assertEqual(both.slow.round, MAX_ROUNDS)

@@ -422,6 +422,7 @@ def learn(run: Run, shop: Shop) -> None:
             i.params.cost - i.price
             for i in offers
             if i.price is not None and i.params.type == "Spell"
+            if i.price or not shop.is_hero("The Sphinx")  # free, not cheaper
         ),
         default=0,
     )

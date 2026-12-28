@@ -134,7 +134,12 @@ class RealCardsTest(unittest.TestCase):
         hero = rng.choice(self.kinds["Hero"])
         monsters = rng.choice((0, 0, 7))
         level = rng.randint(2, 6)
-        return Side(fighters, level, treasures, spells, hero, monsters=monsters)
+        royals = rng.choice((0, 3))
+        hand = [fighters.pop()] if hero.name == "Mordred" and len(fighters) > 2 else []
+        return Side(
+            fighters, level, treasures, spells, hero, hand, monsters=monsters,
+            royals=royals,
+        )  # fmt: skip
 
     def test_made_up_fights_are_the_same(self):
         for seed in range(1500):

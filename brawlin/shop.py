@@ -287,7 +287,7 @@ class Shop:
         self.run.next_gold = self.run.next_xp = 0
         kept = self.locked
         self.locked = False
-        self.stock_shop(kept)
+        self.stock_shop(kept, starts=True)
         shop_cards.round_started(self)
         self.merge()
         self.show()
@@ -309,14 +309,19 @@ class Shop:
                 self.xp = 0
                 shop_cards.level_up(self)
 
-    def stock_shop(self, keep: bool = False) -> None:
-        """Fill the shop. A locked one keeps its cards and fills the gaps."""
+    def stock_shop(self, keep: bool = False, starts: bool = False) -> None:
+        """Fill the shop. A locked one keeps its cards and fills the gaps. As a round
+        starts, the last of its new characters can be one that was destined to come."""
         if not keep:
             for item in self.zone(Zone.SHOP).values():
                 del self.items[item.id]
         taken = set(self.zone(Zone.SHOP))
-        for slot, kind in shop_cards.slots(self):
-            if slot not in taken and (params := self.offer(kind, slot)):
+        empty = [(slot, kind) for slot, kind in shop_cards.slots(self) if slot not in taken]
+        last = max((slot for slot, kind in empty if kind == "Character"), default=None)
+        fate = shop_cards.destined(self) if starts else None
+        for slot, kind in empty:
+            params = fate if fate and slot == last else self.offer(kind, slot)
+            if params:
                 item = self.add(params, Zone.SHOP, slot)
                 item.give(*shop_cards.fresh(self, params, slot))
         self.run.one_level = False
@@ -406,7 +411,7 @@ class Shop:
         self.gold -= price
         del self.items[item.id]
         self.spell_used = not shop_cards.casts_again(item.params)
-        if self.is_hero("The Sphinx"):
+        if self.is_hero("The Sphinx") or self.is_hero("Mask"):  # who can become it
             self.run.free_spells.add(item.name)
         self.spells.append(item.params)
         shop_cards.cast(self, item, target, price)
@@ -462,6 +467,7 @@ class Shop:
         gained = item.gained
         item.params, item.before = golden, None
         item.attack, item.health = golden.attack + gained[0], golden.health + gained[1]
+        shop_cards.fulfilled(self, golden)
 
     def find_treasure(self, level: int) -> None:
         level = shop_cards.treasure_level(self, level)
@@ -492,6 +498,8 @@ class Shop:
         item = next(i for i in pick.options if i.id == chosen)
         if item.params.type == "Hero":
             self.hero = item.params
+            if not self.is_hero("The Sphinx"):
+                self.run.free_spells = set()
             shop_cards.became(self)
             return
         if replaced:
@@ -534,7 +542,8 @@ class Shop:
 
     def _bare_side(self) -> Side:
         treasures = [i.params for i in self.zone(Zone.TREASURE).values()]
-        return Side([], self.level, treasures, hero=self.hero)
+        royals = self.run.royals_upgraded
+        return Side([], self.level, treasures, hero=self.hero, royals=royals)
 
     def side(self) -> Side:
         """Our side for a fight, with the bonuses the characters have now."""
@@ -543,7 +552,7 @@ class Shop:
         hand = [self._fighter(i) for i in self.ours() if i.zone == Zone.HAND]
         side = Side(
             fighters, self.level, side.treasures, list(self.spells), self.hero, hand,
-            self.run.monster_attack,
+            self.run.monster_attack, self.run.royals_upgraded,
         )  # fmt: skip
         for fighter in fighters:
             extra = shop_cards.bonus(self, side, fighter)
@@ -569,7 +578,8 @@ class Shop:
         side = self._bare_side()
         board = {i.id: self._fighter(i) for i in self.zone(Zone.CHARACTER).values()}
         side = Side(
-            list(board.values()), self.level, side.treasures, hero=self.hero
+            list(board.values()), self.level, side.treasures, hero=self.hero,
+            royals=side.royals,
         )  # fmt: skip
         shown = {}
         for item in self.items.values():

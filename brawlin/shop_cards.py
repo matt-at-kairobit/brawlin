@@ -7,6 +7,7 @@ from . import abilities
 from .catalog import CardParams
 from .evaluate import plain_text
 from .fight import Fighter, Side
+from .moves import BOARD_SLOTS
 from .protocol import Zone
 
 SHOP_SLOTS = 7
@@ -28,10 +29,7 @@ BETTER_TREASURES = {"Magic Runes": 1, "Treasure Map": 2}  # gone once used
 GOLD_EACH_ROUND = {"Spinning Wheel": 1, "Fool's Gold": 4}
 
 # Cards that matter in the shop but do nothing here yet.
-NOT_HANDLED = {
-    "Black Prism", "Snow Angel", "Apocalypse", "The Sphinx", "Mad Catter",
-    "Croc Bait", "The Fates",
-}  # fmt: skip
+NOT_HANDLED = {"Black Prism", "Snow Angel", "Croc Bait"}
 
 
 # Bonuses that others on the table give
@@ -44,10 +42,6 @@ def bonus(shop, side: Side, fighter: Fighter) -> tuple[int, int]:
         more = 7 * fighter.copies
     elif fighter.name == "Scion of the Storm":
         more = 2 * fighter.copies * shop.run.spells_cast
-    if shop.is_hero("Mihri, King Lion") and fighter.is_a("Royal"):
-        royals = shop.run.royals_upgraded
-        extra = abilities.doubled(fighter, royals, 2 * royals)
-        attack, health = attack + extra[0], health + extra[1]
     return attack + more, health + more
 
 
@@ -109,6 +103,19 @@ def level_up(shop) -> None:
             shop.receive(shop.stock.bare("It Was All a Dream"))
     elif shop.is_hero("Grandmother") and shop.level == 6:
         shop.hero = shop.stock.bare("Big Bad Wolf")
+    elif shop.is_hero("Apocalypse") and shop.level == 6:
+        _apocalypse(shop)
+
+
+def _apocalypse(shop) -> None:
+    """The board and the hand are gone, and strangers take the board, all different."""
+    for item in list(shop.zone(Zone.CHARACTER, Zone.HAND).values()):
+        del shop.items[item.id]
+    options = shop.stock.of_level("Character", shop.level)
+    for slot in BOARD_SLOTS:
+        params = shop.pick("gain", options)
+        shop.add(params, Zone.CHARACTER, slot).new = True
+        options.remove(params)
 
 
 def _good_gift(shop) -> None:
@@ -152,7 +159,10 @@ def discount(shop, item) -> int:
 
 
 def rolled(shop) -> None:
-    pass
+    """The player rolled, or Free Roll did."""
+    offers = [i for i in shop.zone(Zone.SHOP).values() if i.is_character]
+    if shop.is_hero("Mad Catter") and offers:
+        shop.pick("give", offers).give(shop.level, shop.level)
 
 
 # The round
@@ -317,10 +327,47 @@ def _give(shop, gift: Gift) -> None:
         item.attack, item.health = gift.stats
 
 
+# The Fates: a copy of the first character we buy comes with every round, until we have
+# the upgraded one. It is kept among the gifts, with this level, and stays there without
+# a card once that is done.
+DESTINED = -1
+
+
+def destined(shop) -> CardParams | None:
+    """Who has to be in the shop as a round starts."""
+    if not shop.is_hero("The Fates"):
+        return None
+    return next((g.params for g in shop.run.gifts if g.level == DESTINED), None)
+
+
+def destine(shop, params: CardParams | None, instead_of: str | None = None) -> None:
+    """Choose who is destined, if nobody was, or somebody else instead of this one."""
+    gifts = shop.run.gifts
+    if instead_of is None:
+        if all(gift.level != DESTINED for gift in gifts):
+            shop.run.gifts = [*gifts, Gift(params, DESTINED)]
+        return
+    shop.run.gifts = [
+        Gift(params, DESTINED)
+        if gift.level == DESTINED and gift.params and gift.params.name == instead_of
+        else gift
+        for gift in gifts
+    ]
+
+
+def fulfilled(shop, golden: CardParams) -> None:
+    """Somebody was upgraded."""
+    fate = next((g.params for g in shop.run.gifts if g.level == DESTINED), None)
+    if fate and shop.stock.golden(fate) == golden:
+        destine(shop, None, instead_of=fate.name)
+
+
 def round_started(shop) -> None:
-    gifts, shop.run.gifts = shop.run.gifts, []
+    gifts = shop.run.gifts
+    shop.run.gifts = [gift for gift in gifts if gift.level == DESTINED]
     for gift in gifts:
-        _give(shop, gift)
+        if gift.level != DESTINED:
+            _give(shop, gift)
     for _ in range(shop.run.cheaper):
         offers = [i for i in shop.zone(Zone.SHOP).values() if i.is_character]
         if offers:
@@ -378,6 +425,7 @@ def quest(shop, item, amount: int = 1) -> None:
 
 
 def upgraded(shop, new) -> None:
+    fulfilled(shop, new.params)
     if shop.is_a(new, "Royal"):
         shop.run.royals_upgraded += 1
 
@@ -402,6 +450,8 @@ def lost_treasure(shop, item) -> None:
 
 
 def bought(shop, new) -> None:
+    if shop.is_hero("The Fates"):
+        destine(shop, new.params)
     for item in shop.ours():
         if item is not new and item.name == "Hungry Hungry Hippocampus":
             if shop.is_a(new, "Animal"):
@@ -412,6 +462,7 @@ def bought(shop, new) -> None:
         for item in list(shop.items.values()):
             if item.name == "Lonely Prince":  # those in the shop too
                 transform(shop, item, "Frog Prince")
+        destine(shop, shop.stock.plain["Frog Prince"], instead_of="Lonely Prince")
     midas = [i for i in shop.zone(Zone.TREASURE).values() if i.name == "Hand of Midas"]
     if midas and shop.stock.golden(new.params):
         shop.upgrade(new)

@@ -346,6 +346,11 @@ class LargeBot(TrainedBot):
             self.prepare()
         return LargePolicy(self.catalog, self.rng, self.brain)
 
+    def _pick(self, moves: list[Move]) -> Move:
+        if self.state.phase is not Phase.SHOP:
+            return self.policy.hero(moves)
+        return super()._pick(moves)
+
 
 BOTS = {
     bot.strategy: bot

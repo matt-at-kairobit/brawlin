@@ -306,6 +306,29 @@ class AbilitiesTest(unittest.TestCase):
         self.assertEqual(unknown(side(fighter("Romeo", 0), fighter("Mim", 4))), set())
 
 
+class HeroesTest(unittest.TestCase):
+    def test_mordred_brings_the_first_of_the_hand_once(self):
+        ours = side(fighter("Soldier", 1), fighter("Soldier", 2))
+        ours.hero = params(50, "Mordred", 2, 0, 0, "", "Hero")
+        ours.hand = [fighter("King", 0, 20, 30), fighter("Wall", 1)]
+        fight = Watched(ours, side(fighter("Wall", 0)))
+        first = ours.fighters[0]
+        first.health = 0
+        fight.settle()
+        self.assertEqual(board(ours)[1], ("King", 20, 30))
+        self.assertEqual(ours.hand[0].name, "King")
+        ours.fighters[1].health = 0
+        fight.settle()
+        self.assertEqual(sorted(board(ours)), [1])
+
+    def test_mihri_strengthens_royals_by_those_upgraded(self):
+        ours = side(fighter("King", 0), fighter("Soldier", 1))
+        ours.hero, ours.royals = params(51, "Mihri, King Lion", 2, 0, 0, "", "Hero"), 2
+        fight = Watched(ours, side(fighter("Wall", 0)))
+        came = fight.summon(ours, NAMES["King", False], 2)
+        self.assertEqual((came.attack, came.health), (7, 9))
+
+
 class ChupacabraTest(unittest.TestCase):
     def test_summoned_monsters_have_what_it_gave_before(self):
         ours = side(fighter("Soldier", 0))

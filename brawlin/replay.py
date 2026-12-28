@@ -15,6 +15,7 @@ from .abilities import covered
 from .catalog import CardParams
 from .fight import Cards, Fight, Fighter, Result, Side, unknown
 from .protocol import Card, Message, Zone
+from .state import GameState
 
 
 @dataclass
@@ -25,6 +26,7 @@ class Recorded:
     cards: list[Card]  # both sides as the fight starts
     events: list[Message]  # what happened, up to BrawlComplete
     monsters: tuple[int, int] = (0, 0)  # Side.monsters, which the server never shows
+    hand: list[Card] = field(default_factory=list)  # our characters there
 
     def side(self, index: int, catalog: dict[int, CardParams]) -> Side:
         player = self.players[index]
@@ -45,8 +47,14 @@ class Recorded:
             and catalog[e["card"].template].name == "Time Flies"
         ]
         treasures, spells = of(Zone.TREASURE), of(Zone.SPELL)
+        if hero and hero.name == "Mordred" and index == 0:
+            jumped = [Fighter.of(c, catalog) for c in self.hand if c.template in catalog]
+            jumped = [f for f in jumped if f.params.type == "Character"]
         given = self.monsters[index]
-        return Side(fighters, player.level, treasures, spells, hero, jumped, given)
+        royals = sum(c.counter for c in mine if c.zone == Zone.HERO)  # Mihri tells
+        return Side(
+            fighters, player.level, treasures, spells, hero, jumped, given, royals
+        )  # fmt: skip
 
     @property
     def end(self) -> Result:
@@ -60,14 +68,17 @@ class Recorded:
 
 def recorded(messages: Iterable[Message]) -> Iterator[Recorded]:
     """The fights among a game's messages."""
-    number, me, fight = 0, "", None
+    number, me, fight, state = 0, "", None, GameState()
     for message in messages:
+        hand = list(state.hand.values()) if message.name == "EnterBrawlPhase" else []
+        state.apply(message)
         if message.name == "EnterShopPhase":
             number, me, fight = message["round"], message["player"].id, None
         elif message.name == "EnterBrawlPhase":
             players = [p for p in message.fields.values() if hasattr(p, "hero_template")]
             players.sort(key=lambda p: p.id != me)
-            fight = Recorded(number, me, players, [], [])
+            hand.sort(key=lambda card: card.slot)
+            fight = Recorded(number, me, players, [], [], hand=hand)
         elif fight and len(fight.players) == 2:
             if message.name == "CreateCard" and not fight.events:
                 fight.cards.append(message["card"])

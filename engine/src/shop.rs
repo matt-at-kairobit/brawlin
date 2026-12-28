@@ -477,7 +477,7 @@ impl<'a> Shop<'a> {
         (self.run.next_gold, self.run.next_xp) = (0, 0);
         let kept = self.locked;
         self.locked = false;
-        self.stock_shop(kept);
+        self.stock_shop(kept, true);
         self.round_started();
         self.merge(NO_CARD);
     }
@@ -496,8 +496,9 @@ impl<'a> Shop<'a> {
         }
     }
 
-    /// Fill the shop. A locked one keeps its cards and fills the gaps.
-    fn stock_shop(&mut self, keep: bool) {
+    /// Fill the shop. A locked one keeps its cards and fills the gaps. As a round starts,
+    /// the last of its new characters can be one that was destined to come.
+    fn stock_shop(&mut self, keep: bool, starts: bool) {
         if !keep {
             for id in self.in_zone(Zone::Shop) {
                 self.remove(id);
@@ -507,11 +508,17 @@ impl<'a> Shop<'a> {
         for item in self.items.iter().filter(|item| item.zone == Zone::Shop) {
             taken[item.slot] = true;
         }
-        for (slot, kind) in self.slots() {
-            if taken[slot] {
-                continue;
-            }
-            if let Some(card) = self.offer(kind, slot) {
+        let mut empty = self.slots();
+        empty.retain(|&(slot, _)| !taken[slot]);
+        let characters = empty.iter().filter(|spot| spot.1 == Kind::Character);
+        let last = characters.map(|spot| spot.0).max();
+        let fate = self.destined().filter(|_| starts);
+        for (slot, kind) in empty {
+            let card = match fate {
+                Some(card) if last == Some(slot) => Some(card),
+                _ => self.offer(kind, slot),
+            };
+            if let Some(card) = card {
                 let id = self.add(card, Zone::Shop, slot);
                 let (attack, health) = self.fresh(card, slot);
                 self.give(id, attack, health, true);
@@ -630,7 +637,8 @@ impl<'a> Shop<'a> {
 
     pub fn roll(&mut self) {
         self.locked = false;
-        self.stock_shop(false);
+        self.stock_shop(false, false);
+        self.rolled();
     }
 
     fn buy(&mut self, id: Id, zone: Zone, slot: usize) {
@@ -751,6 +759,7 @@ impl<'a> Shop<'a> {
             if level != 0 {
                 self.find_treasure(level);
             }
+            self.fulfilled(golden);
             if self.is_a(id, tribe::ROYAL) {
                 self.run.royals_upgraded += 1;
             }
@@ -792,6 +801,7 @@ impl<'a> Shop<'a> {
         let item = self.item_mut(id);
         (item.card, item.before) = (golden, None);
         (item.attack, item.health) = sum((known.attack, known.health), gained);
+        self.fulfilled(golden);
     }
 
     pub fn find_treasure(&mut self, level: i64) {
@@ -833,6 +843,9 @@ impl<'a> Shop<'a> {
         let card = pick.options[chosen];
         if self.cards.all[card].kind == Kind::Hero {
             self.hero = Some(card);
+            if !self.is_hero(Name::Sphinx) {
+                self.run.free_spells.clear();
+            }
             self.became();
             return;
         }
@@ -923,14 +936,10 @@ impl<'a> Shop<'a> {
     }
 
     fn bare_side(&self) -> Side {
-        Side::new(
-            self.cards,
-            self.level,
-            self.hero,
-            &self.treasures(),
-            vec![],
-            vec![],
-        )
+        let held = &self.treasures();
+        let mut side = Side::new(self.cards, self.level, self.hero, held, vec![], vec![]);
+        side.royals = self.run.royals_upgraded;
+        side
     }
 
     fn fighter(&self, item: &Item, side: usize) -> Fighter {
@@ -990,6 +999,7 @@ impl<'a> Shop<'a> {
             hand,
         );
         ours.monsters = self.run.monster_attack;
+        ours.royals = self.run.royals_upgraded;
         (ours, found)
     }
 

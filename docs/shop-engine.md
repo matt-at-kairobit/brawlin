@@ -83,10 +83,24 @@ characters, and within 5 for spells, of which there are far fewer. At level 6:
 **Bonuses** for "your characters" also show on cards in the hand and the shop, unless they
 depend on the place on the board.
 
+**Heroes** with rules of their own:
+
+- **The Fates**: a copy of the first character we ever buy comes with every round, in the
+  last slot for characters that is filled, until we have the upgraded one. Rolls do not
+  bring it. If it is a Lonely Prince that becomes a Frog Prince, that one comes.
+- **Mad Catter**: a random character in the new shop gets our level as attack and health
+  with every roll. Free Roll counts.
+- **Apocalypse**: on reaching level 6, also in the middle of a turn, our board and hand are
+  gone without any gold for them, and seven different characters of level 6 take the board.
+- **The Sphinx**: a spell that we have cast before costs nothing. After Mask became The
+  Sphinx, those cast earlier counted too (all 25 times in a recording).
+
+The Fates and The Sphinx were seen in recordings. The rules of Mad Catter and Apocalypse
+come from a player, and no recording of ours shows them from the inside.
+
 ## What is missing
 
 - `Shop.unknown` names cards that matter in the shop and that the engine ignores: Black
-  Prism, Snow Angel, Apocalypse, The Sphinx, Mad Catter, Croc Bait and The Fates. For
-  some of these a part works.
+  Prism, Snow Angel and Croc Bait. For some of these a part works.
 - Late rounds are less exact (97% from round 10) than early ones (99%). What is left is
   mostly bonuses of a few points on cards in the shop.

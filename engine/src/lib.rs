@@ -53,7 +53,7 @@ impl Reader<'_> {
         let hero = Some(self.next())
             .filter(|&hero| hero >= 0)
             .map(|hero| hero as usize);
-        let monsters = self.next();
+        let (monsters, royals) = (self.next(), self.next());
         let (treasures, spells) = (self.list(cards), self.list(cards));
         let hand = (0..self.next())
             .map(|_| InHand {
@@ -73,7 +73,7 @@ impl Reader<'_> {
             fighters.push(fighter);
         }
         let mut side = Side::new(cards, level, hero, &treasures, spells, hand);
-        side.monsters = monsters;
+        (side.monsters, side.royals) = (monsters, royals);
         side
     }
 }

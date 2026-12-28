@@ -1,11 +1,16 @@
 //! What cards do in the shop: a port of brawlin/shop_cards.py, in the same order.
 
 use crate::cards::{tribe, Card, Kind, Name};
+use crate::fight::SLOTS;
 use crate::fight::{Fight, Outcome};
 use crate::shop::{sum, Gift, Id, Shop, Zone, MAX_LEVEL, NO_CARD};
 
 const SHOP_SLOTS: usize = 7;
 const GIFT_SLOT: usize = 6;
+/// The Fates: a copy of the first character we buy comes with every round, until we have
+/// the upgraded one. It is kept among the gifts, with this level, and stays there without a
+/// card once that is done.
+const DESTINED: i64 = -1;
 
 /// At whom a spell is aimed: any of these tribes.
 fn aimed(name: Name) -> Option<u32> {
@@ -43,17 +48,13 @@ impl Shop<'_> {
     // Bonuses that others on the table give
 
     pub fn bonus(&self, still: &Fight, who: usize) -> (i64, i64) {
-        let (mut attack, mut health) = still.bonus(who);
+        let (attack, health) = still.bonus(who);
         let card = still.card(who);
         let more = match card.name {
             Name::GingerbreadKnight if self.health <= 20 => 7 * card.copies(),
             Name::ScionOfTheStorm => 2 * card.copies() * self.run.spells_cast,
             _ => 0,
         };
-        if self.is_hero(Name::Mihri) && still.is_a(who, tribe::ROYAL) {
-            let royals = self.run.royals_upgraded;
-            (attack, health) = sum((attack, health), card.doubled(royals, 2 * royals));
-        }
         (attack + more, health + more)
     }
 
@@ -148,6 +149,30 @@ impl Shop<'_> {
             }
         } else if self.is_hero(Name::Grandmother) && self.level == MAX_LEVEL {
             self.hero = Some(self.cards.bare(Name::BigBadWolf));
+        } else if self.is_hero(Name::Apocalypse) && self.level == MAX_LEVEL {
+            self.apocalypse();
+        }
+    }
+
+    /// The board and the hand are gone, and strangers take the board, all different.
+    fn apocalypse(&mut self) {
+        let ours = |zone| matches!(zone, Zone::Character | Zone::Hand);
+        self.items.retain(|item| !ours(item.zone));
+        let mut options = self.of_level(Kind::Character, self.level);
+        for slot in 0..SLOTS {
+            let card = self.pick(&options);
+            let id = self.add(card, Zone::Character, slot);
+            self.item_mut(id).new = true;
+            options.retain(|&other| other != card);
+        }
+    }
+
+    /// The player rolled, or Free Roll did.
+    pub fn rolled(&mut self) {
+        let offers = self.offers();
+        if self.is_hero(Name::MadCatter) && !offers.is_empty() {
+            let chosen = self.pick_item(&offers);
+            self.give(chosen, self.level, self.level, true);
         }
     }
 
@@ -471,8 +496,40 @@ impl Shop<'_> {
         self.item_mut(id).price = Some(price);
     }
 
+    /// The Fates: who has to be in the shop as a round starts.
+    pub fn destined(&self) -> Option<usize> {
+        self.fate().filter(|_| self.is_hero(Name::Fates))
+    }
+
+    fn fate(&self) -> Option<usize> {
+        let fate = self.run.gifts.iter().find(|gift| gift.level == DESTINED);
+        fate.and_then(|gift| gift.card)
+    }
+
+    /// Somebody was upgraded.
+    pub fn fulfilled(&mut self, golden: usize) {
+        if self
+            .fate()
+            .is_some_and(|fate| self.cards.all[fate].upgrade == Some(golden))
+        {
+            self.set_fate(None);
+        }
+    }
+
+    fn set_fate(&mut self, card: Option<usize>) {
+        for gift in &mut self.run.gifts {
+            if gift.level == DESTINED {
+                gift.card = card;
+            }
+        }
+    }
+
     pub fn round_started(&mut self) {
-        for gift in std::mem::take(&mut self.run.gifts) {
+        let gifts = std::mem::take(&mut self.run.gifts);
+        let (stays, comes): (Vec<Gift>, _) =
+            gifts.into_iter().partition(|gift| gift.level == DESTINED);
+        self.run.gifts = stays;
+        for gift in comes {
             self.receive_gift(gift);
         }
         for _ in 0..self.run.cheaper {
@@ -583,6 +640,14 @@ impl Shop<'_> {
     // Buying
 
     pub fn after_buying(&mut self, new: Id) {
+        let chosen = self.run.gifts.iter().any(|gift| gift.level == DESTINED);
+        if self.is_hero(Name::Fates) && !chosen {
+            self.run.gifts.push(Gift {
+                card: Some(self.item(new).card),
+                level: DESTINED,
+                stats: None,
+            });
+        }
         for id in self.ours() {
             let card = self.card(id);
             if id != new && card.name == Name::Hippocampus {
@@ -601,6 +666,10 @@ impl Shop<'_> {
                 if card.name == Name::LonelyPrince {
                     self.transform(id, self.cards.character(Name::FrogPrince, card.golden));
                 }
+            }
+            let fate = self.fate().map(|fate| self.cards.all[fate].name);
+            if fate == Some(Name::LonelyPrince) {
+                self.set_fate(Some(self.cards.character(Name::FrogPrince, false)));
             }
         }
         let treasures = self.in_zone(Zone::Treasure);
@@ -660,7 +729,9 @@ impl Shop<'_> {
         self.gold -= price;
         self.remove(id);
         self.spell_used = !card.again;
-        if self.is_hero(Name::Sphinx) && !self.run.free_spells.contains(&card.same) {
+        // Mask can become The Sphinx.
+        let counts = self.is_hero(Name::Sphinx) || self.is_hero(Name::Mask);
+        if counts && !self.run.free_spells.contains(&card.same) {
             self.run.free_spells.push(card.same);
         }
         self.spells.push(spell);

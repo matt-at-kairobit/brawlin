@@ -1,6 +1,7 @@
 import random
 import unittest
 from collections import Counter
+from unittest import mock
 
 from brawlin import catalog
 from brawlin.moves import Move, legal_moves
@@ -45,6 +46,14 @@ ALL = [
     params(90, "Fool's Gold", 7, 0, 0, "+4 Gold each round.", "Treasure"),
     params(95, "Nobody", 2, 0, 0, "", "Hero"),
     params(96, "Loki", 2, 0, 0, "", "Hero"),
+    *(
+        params(100 + n, name, 2, 0, 0, "", "Hero")
+        for n, name in enumerate(("The Fates", "Mad Catter", "Apocalypse", "The Sphinx"))
+    ),
+    params(104, "Mask", 2, 0, 0, "", "Hero"),
+    params(44, "Free Roll", 2, 0, 0, "Roll for free.", "Spell"),
+    params(45, "It Was All a Dream", 2, 0, 0, "Choose a hero.", "Spell"),
+    *(params(110 + n, f"Hydra {n}", 6, 8, 8) for n in range(7)),
 ]
 CATALOG = {p.uuid: p for p in ALL}
 CHARACTER, HAND, SHOP, TREASURE = (
@@ -259,6 +268,95 @@ class ShopTest(unittest.TestCase):
         self.do_pick(choice.cards[0], old[1])
         self.assertNotIn(old[1].id, self.shop.items)
         self.assertEqual(len(self.shop.zone(TREASURE)), 3)
+
+    # Heroes
+
+    def offered(self):
+        return [i.name for i in self.shop.zone(SHOP).values() if i.is_character]
+
+    def test_the_fates_bring_the_first_character_until_it_is_upgraded(self):
+        self.shop = self.start("The Fates")
+        self.do("buy", self.put("Ogre", SHOP, 0), HAND, 0)  # far above our level
+        self.shop.gold = 10
+        self.do("buy", self.put("Cat", SHOP, 0), HAND, 1)
+        for _ in range(3):
+            self.shop.next_round()
+            characters = [i for i in self.shop.zone(SHOP).values() if i.is_character]
+            self.assertEqual(max(characters, key=lambda i: i.slot).name, "Ogre")
+            self.assertEqual(self.offered().count("Ogre"), 1)
+        self.shop.gold = 10
+        self.do("roll")
+        self.assertNotIn("Ogre", self.offered())  # only as a round starts
+        self.shop.gold = 30
+        for slot in (0, 1):
+            self.do("buy", self.put("Ogre", SHOP, slot), HAND, slot + 2)
+        self.assertTrue(any(i.golden for i in self.shop.ours()))
+        self.do("skip")
+        self.shop.next_round()
+        self.assertNotIn("Ogre", self.offered())
+
+    def test_the_fates_fill_the_last_gap_of_a_locked_shop(self):
+        self.shop = self.start("The Fates")
+        self.do("buy", self.put("Ogre", SHOP, 3), HAND, 0)  # from the middle
+        self.do("lock")
+        kept = {i.id for i in self.shop.zone(SHOP).values()}
+        self.shop.next_round()
+        shop = self.shop.zone(SHOP)
+        self.assertLessEqual(kept, {i.id for i in shop.values()})
+        new = [i for i in shop.values() if i.is_character and i.id not in kept]
+        self.assertEqual(max(new, key=lambda i: i.slot).name, "Ogre")
+
+    def test_mad_catter_gives_our_level_with_every_roll(self):
+        self.shop = self.start("Mad Catter")
+        self.shop.level, self.shop.gold = 3, 10
+
+        def gained():
+            offers = [i for i in self.shop.zone(SHOP).values() if i.is_character]
+            return sorted(i.gained for i in offers)
+
+        self.assertEqual(set(gained()), {(0, 0)})
+        for do in (
+            lambda: self.do("roll"),
+            lambda: self.do("cast", self.put("Free Roll", SHOP, 5)),
+        ):
+            do()
+            self.assertEqual(gained()[-2:], [(0, 0), (3, 3)])
+        self.shop.next_round()
+        self.assertEqual(set(gained()), {(0, 0)})
+
+    def test_apocalypse_replaces_everyone_at_level_six(self):
+        self.shop = self.start("Apocalypse")
+        self.shop.level, self.shop.xp, self.shop.gold = 5, 2, 10
+        self.put("Cat", CHARACTER, 3).give(50, 50)
+        self.put("Pig", HAND, 0)
+        self.put("Trinket 0", TREASURE, 0)
+        self.do("cast", self.put("Turkish Delight", SHOP, 5))  # in the middle of a turn
+        board = self.shop.zone(CHARACTER)
+        self.assertEqual((self.shop.level, sorted(board)), (6, list(range(7))))
+        self.assertEqual({i.params.level for i in board.values()}, {6})
+        self.assertEqual(len({i.name for i in board.values()}), 7)
+        self.assertFalse(any(i.golden for i in board.values()))
+        self.assertFalse(self.shop.zone(HAND))
+        self.assertEqual(len(self.shop.zone(TREASURE)), 1)
+
+    def test_the_sphinx_repeats_spells_for_free(self):
+        spell = "Turkish Delight"
+        for hero, less in (("The Sphinx", True), ("Mask", False)):
+            self.shop = self.start(hero)
+            self.shop.gold = 10
+            self.do("cast", self.put(spell, SHOP, 5))
+            again = self.put(spell, SHOP, 5)
+            self.assertEqual(self.shop.cost(again) == 0, less, hero)
+        # Mask becomes it, and what was cast before counts too.
+        sphinx = next(p for p in ALL if p.name == "The Sphinx")
+        self.shop.receive(self.shop.stock.bare("It Was All a Dream"))
+        dream = self.shop.zone(HAND)[0]
+        with mock.patch.object(self.shop, "heroes_offered", lambda options: [sphinx] * 2):
+            self.shop.next_round()
+            self.do("cast", dream)
+        self.shop.apply(Move("pick", (), self.shop.state.choice.cards[0]))
+        self.assertTrue(self.shop.is_hero("The Sphinx"))
+        self.assertEqual(self.shop.cost(self.put(spell, SHOP, 5)), 0)
 
     def do_pick(self, card, replaced):
         old = self.shop.state.cards[replaced.id]

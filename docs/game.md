@@ -77,7 +77,6 @@ ones.
 
 ## What is missing
 
-- Six heroes: The Fates, Mordred, Mad Catter, Mihri, Apocalypse and The Sphinx.
 - `Game.unknown()` names other cards on the table that an engine ignores, such as Monster
   Book. They can still be bought, and then do nothing special.
 - Players do not see each other's health or boards, as we decided for now.
