@@ -9,7 +9,8 @@
 A try plays the option, lets the small network finish the turn, fights the board of a
 rival and asks the judge about the start of the next round, as in ahead.py. All options
 get the same worlds: the same rivals, the same luck in the fight, and the same new cards
-as long as they use chance in the same way. The shop stays as it is.
+as long as they use chance in the same way. The shop stays as it is. A `finisher` with
+other weights can finish the turns: it knows the same options, in the same order.
 
 `SameLuckLook` does the same in Python, to compare. See docs/fast-engine.md.
 """
@@ -22,7 +23,7 @@ import numpy as np
 
 from .ahead import LookAhead, Rivals, judge
 from .fast import MASK, PROBLEMS, Engine, Luck, SameLuck
-from .fast_player import STATE, Turn
+from .fast_player import STATE, Mind, Turn
 from .fast_shop import FastShop, checked
 from .learned import BAGS, Option
 from .moves import BOARD_SLOTS
@@ -67,6 +68,7 @@ class Search:
         worlds: Sequence[int],
         options: Sequence[int] = (),
         rounds: int = 1,
+        finisher: Mind | None = None,
     ) -> np.ndarray:
         """The value of each option in each world, in the reward of the training.
 
@@ -74,7 +76,7 @@ class Search:
         seed. `rounds` are played before the judge is asked, this one included."""
         if turn.mind.vocabulary > self.vocabulary:
             raise ValueError("the player knows cards that the judge does not")
-        return self._run(turn, shop, worlds, options, rounds, None)
+        return self._run(turn, shop, worlds, options, rounds, None, finisher)
 
     def ends(
         self,
@@ -83,11 +85,12 @@ class Search:
         worlds: Sequence[int],
         options: Sequence[int] = (),
         rounds: int = 1,
+        finisher: Mind | None = None,
     ) -> list[list[FastShop | float]]:
         """Where each option leads in each world, for another judge: the whole shop at
         the start of the next round, or what being knocked out is worth."""
         found = (ctypes.c_void_p * ((len(options) or MOST) * len(worlds)))()
-        values = self._run(turn, shop, worlds, options, rounds, found)
+        values = self._run(turn, shop, worlds, options, rounds, found, finisher)
         places = iter(found)
         return [
             [FastShop.at(self.engine, p) if (p := next(places)) else v for v in row]
@@ -95,26 +98,29 @@ class Search:
         ]
 
     def start(
-        self, turn: Turn, shop: FastShop, worlds: Sequence[int], options: Sequence[int]
-    ) -> list["Line"]:
+        self, turn: Turn, shop: FastShop, worlds: Sequence[int], options: Sequence[int],
+        finisher: Mind | None = None,
+    ) -> list["Line"]:  # fmt: skip
         """The same lines, one option after the other, that wait where only places are
         left to change."""
+        mind = finisher or turn.mind
         tried = np.array(options, np.int64)
         seeds = np.array([seed & MASK for seed in worlds], np.uint64)
         out = (ctypes.c_void_p * (len(tried) * len(seeds)))()
         size = checked(self._library.search_start(
-            self.pointer, turn.mind.pointer, turn.pointer, shop.pointer,
+            self.pointer, mind.pointer, turn.pointer, shop.pointer,
             _at(tried, ctypes.c_int64), len(tried),
             _at(seeds, ctypes.c_uint64), len(seeds), out,
         ))  # fmt: skip
-        return [Line(self, turn.mind, pointer) for pointer in out[:size]]
+        return [Line(self, mind, pointer) for pointer in out[:size]]
 
-    def _run(self, turn, shop, worlds, options, rounds, ends) -> np.ndarray:
+    def _run(self, turn, shop, worlds, options, rounds, ends, finisher) -> np.ndarray:
+        mind = finisher or turn.mind
         tried = np.array(options, np.int64)
         seeds = np.array([seed & MASK for seed in worlds], np.uint64)
         out = np.empty((len(tried) or MOST) * len(seeds), np.float64)
         size = checked(self._library.search_run(
-            self.pointer, turn.mind.pointer, turn.pointer, shop.pointer,
+            self.pointer, mind.pointer, turn.pointer, shop.pointer,
             _at(tried, ctypes.c_int64), len(tried), rounds,
             _at(seeds, ctypes.c_uint64), len(seeds),
             _at(out, ctypes.c_double), ends, len(out),

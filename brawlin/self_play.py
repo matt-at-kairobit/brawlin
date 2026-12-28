@@ -11,11 +11,15 @@ Kinds of players:
     player       the large network of player.py, without a search
     searcher     the player with a search, judged by itself: what it learns from
     champion     another large player that stays as it is: the one to beat
+    finisher     the small network that finishes the turns of a search, by itself
 
-The last three can have a network that places their characters (placing_net.py), also at
+The three large ones can have a network that places their characters (placing_net.py), also at
 the end of every line of a search. Without one, they stand where the rules say.
 
-`play` can keep decisions to learn from. Needs torch only for the last four.
+In a search the trained player finishes the turns, or another small network that is given
+as "finisher" (finisher.py).
+
+`play` can keep decisions to learn from. Needs torch only for the large networks.
 See docs/player.md.
 """
 
@@ -33,14 +37,14 @@ from .fast_game import FastGame
 from .fast_player import Mind, Turn
 from .fast_search import Search
 from .fast_shop import FastShop
-from .learned import KINDS, TRAINED, shipped
+from .learned import KINDS, TRAINED, Model, shipped
 from .placing import plain
 from .placing import seen as board_seen
 from .protocol import Zone
 from .tokens import PLAYER, Tokens, about, cards_at, tokens
 from .value_games import LOOSE, Positions
 
-SIDES = "trained", "critic", "network", "player", "searcher", "champion"
+SIDES = "trained", "critic", "network", "player", "searcher", "champion", "finisher"
 PLACERS = {  # which network places the characters of whom, if there is one
     "player": "placer", "searcher": "placer", "champion": "champion placer",
 }  # fmt: skip
@@ -50,10 +54,12 @@ IDLE = {
     n for n, name in enumerate(PLAYER)
     if name in ("gold", "xp", "bought", "locked", "done", "moves left")
 }  # fmt: skip
+SMALL = "trained", "finisher"  # they never search
+SEARCHERS = "critic", "network", "searcher"
 SEATS = 8
 NEEDS = {
     "network": "network", "player": "player", "searcher": "player",
-    "champion": "champion",
+    "champion": "champion", "finisher": "finisher",
 }  # fmt: skip
 LEAST = 0.08  # as in ahead.py: how likely an option must be to be tried
 MOST = 3
@@ -67,6 +73,7 @@ BETA = 50.0  # how much a better value counts: measured, see docs/player.md
 SEARCHED = 0.5  # of the decisions; for the others it plays without
 
 _mind = _search = None  # in each process
+_finisher = None  # who finishes the turns in a search
 _tries, _beta = TRIES, BETA
 _nets: dict = {}  # who to ask, by the names in `prepare`
 
@@ -152,13 +159,20 @@ def prepare(
 ) -> None:
     """`networks` has files for "network" (value.py), and for "player" and "champion"
     (player.py); and if they are not to be placed by the rules, "placer" and "champion
-    placer" (placing_net.py). `tries` and `beta` are for the search of `searcher`."""
-    global _mind, _search, _tries, _beta
+    placer" (placing_net.py). "finisher" is a small network (finisher.py) that finishes
+    the turns in a search. `tries` and `beta` are for the search of `searcher`."""
+    global _mind, _search, _finisher, _tries, _beta
     _tries, _beta = tries, beta
     engine = Engine(catalog.load(cards))
     _mind, _search = Mind(engine, shipped(TRAINED)), Search(engine)
+    _finisher = _mind
+    if path := networks.get("finisher"):
+        model = Model.load(path)
+        if model.names != shipped(TRAINED).names:
+            raise ValueError(f"{path} knows other cards")  # and would mislead the critic
+        _finisher = Mind(engine, model)
     _nets.clear()
-    if networks:
+    if set(networks) - {"finisher"}:
         import torch
 
         torch.set_num_threads(1)  # there are many processes
@@ -181,13 +195,18 @@ def prepare(
 def needed(
     sides: Sequence[str], networks: dict[str, str | Path | None]
 ) -> dict[str, str | Path]:
-    """Those of the networks that these players ask. All but the placers must be there."""
+    """Those of the networks that these players ask. All but the placers
+    and the finisher must be there."""
     found = {}
     for side in sides:
         if side in NEEDS:
-            found[NEEDS[side]] = networks[NEEDS[side]]
+            if not (path := networks.get(NEEDS[side])):
+                raise FileNotFoundError(f"no file for the {NEEDS[side]}")
+            found[NEEDS[side]] = path
         if path := networks.get(PLACERS.get(side)):
             found[PLACERS[side]] = path
+        if side in SEARCHERS and (path := networks.get("finisher")):
+            found["finisher"] = path
     for path in found.values():
         if not Path(path).exists():
             raise FileNotFoundError(f"there is no {path}")
@@ -257,7 +276,7 @@ class _Going:
 
 
 def _round(
-    going: _Going, seat: int, record: Record | None, loose: int, watch=None
+    going: _Going, seat: int, record: Record | None, loose: int, watch=None, heard=None
 ) -> Generator:
     game, turn, rng = going.game, going.turns[seat], going.luck[seat]
     side = going.match.sides[seat]
@@ -273,6 +292,8 @@ def _round(
             move = turn.choose(shop)
         else:
             row, target = yield from _decided(going, seat, side, turn, shop, rng, keep)
+            if heard and len(target) > 1:
+                heard(turn, shop, target)
             if loose and rng.randrange(1000) < loose:
                 row = rng.choices(range(len(target)), target)[0]
             if placer and turn.options(shop)[row][0] == END:
@@ -311,7 +332,7 @@ def _decided(going, seat, side, turn, shop, rng, keep) -> Generator:
         thought = turn.think(shop)
         chances, kinds = thought.chances, thought.view.options[:, : len(KINDS)]
         first = best = best_kind(kinds.argmax(1)[:, None], chances)
-        if side != "trained":
+        if side not in SMALL:
             order = map(int, np.argsort(-chances))
             others = [n for n in order if n != first and chances[n] >= LEAST]
             tried = [first, *others[: MOST - 1]]
@@ -319,7 +340,7 @@ def _decided(going, seat, side, turn, shop, rng, keep) -> Generator:
                 judge = None if side == "critic" else "network"
                 found = yield from _tried(turn, shop, rng, WORLDS, tried, judge)
                 best = tried[chosen(found)]
-    if side != "trained" and len(tried) > 1:
+    if side not in SMALL and len(tried) > 1:
         match.looked[side] = match.looked.get(side, 0) + 1
         match.changed[side] = match.changed.get(side, 0) + (best != first)
     if len(chances) > 1 and keep and (keep >= 1 or rng.random() < keep):
@@ -349,7 +370,8 @@ def _placed(placer: str, waiting: Sequence[tuple[FastShop, Callable]]) -> Genera
 def _fighting(state: Sequence[int]) -> tuple | None:
     """What the next fight depends on, or nothing if there is nobody to move."""
     start, wide = cards_at(state)
-    rows = [tuple(state[n : n + wide]) for n in range(start, start + state[start - 1] * wide, wide)]
+    end = start + state[start - 1] * wide
+    rows = [tuple(state[n : n + wide]) for n in range(start, end, wide)]
     rows = [row for row in rows if row[1] in (Zone.CHARACTER, Zone.TREASURE)]
     if sum(row[1] == Zone.CHARACTER for row in rows) < 2:
         return None
@@ -361,13 +383,14 @@ def _tried(turn, shop, rng, count, tried, judge, placer=None) -> Generator:
     """The value of these options in each of `count` worlds."""
     worlds = [rng.getrandbits(64) for _ in range(count)]
     if judge is None:  # the critic, which is in the engine
-        return _search.values(turn, shop, worlds, tried)
+        return _search.values(turn, shop, worlds, tried, finisher=_finisher)
     if placer:
-        lines = _search.start(turn, shop, worlds, tried)
+        lines = _search.start(turn, shop, worlds, tried, _finisher)
         yield from _placed(placer, [(line.shop, line.place) for line in lines])
         flat = [line.finish() for line in lines]
     else:
-        flat = [end for row in _search.ends(turn, shop, worlds, tried) for end in row]
+        ends = _search.ends(turn, shop, worlds, tried, finisher=_finisher)
+        flat = [end for row in ends for end in row]
     # A number is what being knocked out is worth.
     alive = [n for n, end in enumerate(flat) if not isinstance(end, float)]
     values = np.array([end if isinstance(end, float) else 0.0 for end in flat])
@@ -384,15 +407,17 @@ def play(
     loose: int = 0,
     ended: Callable[[Match, FastGame], None] | None = None,
     watch: Callable[[Match, int, FastShop], None] | None = None,
+    heard: Callable[[Turn, FastShop, Sequence[float]], None] | None = None,
 ) -> Decisions | None:
     """Plays them all to the end, and fills them in. Returns the decisions to learn from.
     `loose` choices of a thousand are left to chance, by how likely each option is.
     `ended` gets every game that is over, to look at, and `watch` every round and shop
-    when someone ends the turn."""
+    when someone ends the turn. `heard` gets every decision before it is played, with the
+    chances of its options."""
     active = [
         _Going(
             match, FastGame(_mind.engine, match.seed),
-            [Turn(_mind) for _ in match.sides],
+            [Turn(_finisher if one == "finisher" else _mind) for one in match.sides],
             [random.Random(f"{match.seed} {seat}") for seat in range(len(match.sides))],
         )
         for match in matches
@@ -403,7 +428,7 @@ def play(
         asked: dict[str, list] = {}
         for going in list(active):
             try:
-                _go_on(going, answers, asked, record, loose, watch)
+                _go_on(going, answers, asked, record, loose, watch, heard)
             except RuntimeError:  # of the engine, about a rule it does not manage
                 active.remove(going)
                 continue
@@ -419,7 +444,7 @@ def play(
 
 
 def _go_on(
-    going: _Going, answers: dict, asked: dict, record, loose: int, watch=None
+    going: _Going, answers: dict, asked: dict, record, loose: int, watch=None, heard=None
 ) -> None:
     """Until everyone in this game waits for an answer, or it is over."""
     game, players = going.game, going.players
@@ -427,7 +452,7 @@ def _go_on(
     while True:
         if not players:
             for seat in game.waiting:
-                players[seat] = _round(going, seat, record, loose, watch)
+                players[seat] = _round(going, seat, record, loose, watch, heard)
         if not players:
             return
         for seat, player in list(players.items()):

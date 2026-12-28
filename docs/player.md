@@ -129,8 +129,63 @@ of the games. A better player can hardly show there. So another large player can
 
 The champion never learns. In training it takes the two seats of the trained player in every game, so
 the player also learns against someone better. It can be added or changed when a run goes on, and
-starts at 0: a copy of the player is level with it. `trained` still finishes the turns in a search.
+starts at 0: a copy of the player is level with it. `trained` still finishes the turns in a search,
+unless there is [a finisher](#who-finishes-the-turns).
 Each process that plays keeps one more network on its GPU.
+
+## Who finishes the turns
+
+After the option that a search tries, about five more decisions follow until the turn ends (one time
+in ten eleven or more). By default the trained player makes them. Once the large player is two places
+better, that says little about what an option is worth to *it*: a card may be good only with what the
+player, but not `trained`, would do next.
+
+The large player cannot do this itself: each line of a search would ask the GPU about six times
+instead of once. So a small network copies it, of the kind that the compiled engine asks without a
+GPU:
+
+    python -m brawlin finisher --hours 0.5 --player data/player.pt --placer data/placer.pt --device cuda:0
+    python -m brawlin duel finisher trained --finisher data/finisher.npz
+    python -m brawlin duel searcher player --finisher data/finisher.npz --device cuda:0
+    python -m brawlin player improve --finisher data/finisher.npz ...
+
+The large player plays for everyone, half of the games with one choice in ten left to chance, and the
+small network learns the chances it gives to the options. It sees what `trained` sees, which is less
+than the large one, but is a little wider (`--size`: 24 numbers for a card, layers of 128 and 32). `agrees` says how
+often both would play the same in games it never learned from, and `trained agrees` the same for the
+trained player: that is the number to beat.
+
+It is a copy of the player at one moment. When the player has become much better, make a new one.
+`duel`, `boards` and `judge` take `--finisher` as well, for the search only.
+
+Does it matter who finishes? `trained` with the search of the critic played against `trained`
+without one, 1,000 games each. The weak finisher is the [first copy of our own play](learning.md),
+3.14 ± 0.07 places worse than `trained`:
+
+| Turns finished by | Ahead of `trained` |
+|---|---|
+| A player 3.1 places weaker | 0.34 ± 0.09 |
+| `trained`, as strong as the one who searches | **0.51 ± 0.09** |
+
+So a search gains a third less with a finisher that is far behind. It still gains something.
+
+And can a small network play like a large one? Only a small, weak one of the large kind could be tried
+here (3 layers of width 96). After 9 minutes its copy chose the same in 86% of the decisions, `trained`
+in 55%, and it was as strong: 1.28 ± 0.12 places behind `trained`, the player itself 1.32 ± 0.34. How
+well this goes with the real one is not known yet.
+
+That copy was wide. The same 168,000 decisions taught networks of four sizes:
+
+| Size | Agrees | Ahead of `trained` | A move takes |
+|---|---|---|---|
+| `trained` itself | | | 25 µs |
+| 12, 96, 48 | 85.3% | -1.33 ± 0.12 | 33 µs |
+| **24, 128, 32** | 86.3% | -1.25 ± 0.12 | 39 µs |
+| 32, 192, 48 | 86.1% | -1.20 ± 0.12 | 56 µs |
+| 32, 256, 64 | 86.9% | -1.27 ± 0.12 | 76 µs |
+
+More width hardly helps, and most of what a search costs the processor is finishing turns. For a
+better player, a wider one may be worth another try.
 
 ## Is the search still better than the player?
 
@@ -206,6 +261,5 @@ less than the warm-up.
 
 ## Not there yet
 
-- The search finishes its turns with the small network, not with the large one, which would be
-  much slower.
+- The search finishes its turns with a small network, at best a copy of the large one.
 - Opponents are only itself, the trained player and the champion. The other bots exist only in Python.

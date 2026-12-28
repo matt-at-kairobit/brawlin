@@ -125,6 +125,21 @@ impl Layer {
         &self.weights[input * self.width..][..self.width]
     }
 
+    /// What every row of this comes to in `next`, whose inputs for it start `at`.
+    fn through(&self, next: &Layer, at: usize) -> Layer {
+        let mut weights = vec![0.0; self.weights.len() / self.width * next.width];
+        let rows = self.weights.chunks_exact(self.width);
+        for (row, out) in rows.zip(weights.chunks_exact_mut(next.width)) {
+            for (input, &value) in row.iter().enumerate() {
+                next.add(at + input, value, out);
+            }
+        }
+        Layer {
+            width: next.width,
+            weights,
+        }
+    }
+
     pub fn add(&self, input: usize, value: f32, out: &mut [f32]) {
         if value != 0.0 {
             for (out, weight) in out.iter_mut().zip(self.row(input)) {
@@ -136,6 +151,10 @@ impl Layer {
 
 struct Network {
     cards: Layer,
+    // What each card adds to the first layer: in each bag, as the card and as the target.
+    in_bags: Vec<Layer>,
+    as_card: Layer,
+    as_target: Layer,
     state: Layer,
     option: Layer,
     second: Layer,
@@ -162,10 +181,18 @@ impl Network {
             second,
         } = sizes;
         let mut take = |rows, width| Layer::take(&mut weights, rows, width);
+        let cards = take(vocabulary, embedding);
+        let state = take(STATE + BAGS * embedding, first);
+        let option = take(OPTION + 3 * embedding, first);
         let network = Network {
-            cards: take(vocabulary, embedding),
-            state: take(STATE + BAGS * embedding, first),
-            option: take(OPTION + 3 * embedding, first),
+            in_bags: (0..BAGS)
+                .map(|bag| cards.through(&state, STATE + bag * embedding))
+                .collect(),
+            as_card: cards.through(&option, OPTION),
+            as_target: cards.through(&option, OPTION + embedding),
+            cards,
+            state,
+            option,
             second: take(first, second),
             second_bias: take(1, second).weights,
             score: take(second, 1).weights,
@@ -177,21 +204,25 @@ impl Network {
 
     fn scores(&self, view: &View) -> Vec<f32> {
         let embedding = self.cards.width;
-        let mut bags = vec![0.0; BAGS * embedding];
-        for (bag, sum) in view.bags.iter().zip(bags.chunks_exact_mut(embedding)) {
-            bag.iter().for_each(|&card| self.cards.add(card, 1.0, sum));
-        }
+        let mut board = vec![0.0; embedding];
+        view.bags[0]
+            .iter()
+            .for_each(|&card| self.cards.add(card, 1.0, &mut board));
         let mut base = vec![0.0; self.state.width];
-        for (input, &value) in view.state.iter().chain(&bags).enumerate() {
+        for (input, &value) in view.state.iter().enumerate() {
             self.state.add(input, value, &mut base);
         }
+        for (bag, adds) in view.bags.iter().zip(&self.in_bags) {
+            bag.iter().for_each(|&card| adds.add(card, 1.0, &mut base));
+        }
         let score = |((row, &card), &target): ((&[f32; OPTION], &usize), &usize)| {
-            let (card, target) = (self.cards.row(card), self.cards.row(target));
             let mut first = base.clone();
-            for (input, &value) in row.iter().chain(card).chain(target).enumerate() {
+            for (input, &value) in row.iter().enumerate() {
                 self.option.add(input, value, &mut first);
             }
-            for (at, (card, board)) in card.iter().zip(&bags).enumerate() {
+            self.as_card.add(card, 1.0, &mut first);
+            self.as_target.add(target, 1.0, &mut first);
+            for (at, (card, board)) in self.cards.row(card).iter().zip(&board).enumerate() {
                 self.option
                     .add(OPTION + 2 * embedding + at, card * board, &mut first);
             }

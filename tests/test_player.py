@@ -215,9 +215,9 @@ class SelfPlayTest(unittest.TestCase):
         self.assertNotEqual(7, self_play.TRIES)
         seen, ends, improved = set(), self_play._search.ends, self_play.improved
 
-        def counted(turn, shop, worlds, tried):
+        def counted(turn, shop, worlds, tried, **rest):
             seen.add(("worlds", len(worlds)))
-            return ends(turn, shop, worlds, tried)
+            return ends(turn, shop, worlds, tried, **rest)
 
         def weighed(chances, tried, values, beta):
             seen.add(("beta", beta))
@@ -243,7 +243,7 @@ class SelfPlayTest(unittest.TestCase):
         search, known = self_play._search, []
         ends = search.ends
 
-        def judged(turn, shop, worlds, tried):
+        def judged(turn, shop, worlds, tried, **_):
             found, values = (f(turn, shop, worlds, tried) for f in (ends, search.values))
             for row, numbers in zip(found, values, strict=True):
                 known.extend(numbers[[not isinstance(end, float) for end in row]])

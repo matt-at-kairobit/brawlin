@@ -91,6 +91,18 @@ def main() -> int:
     pupil.add_argument("--champion", help=f"{frozen}; without it, the trained one")
     places = "a network that places the characters; without it, the rules do"
     pupil.add_argument("--placer", help=places)
+    finishes = "a small network that finishes the turns in a search, as `finisher` makes"
+    pupil.add_argument("--finisher", help=finishes)
+    short = commands.add_parser("finisher", help="copy a player into a small network")
+    short.add_argument("--hours", type=float, default=0.5)
+    short.add_argument("--player", default="data/player.pt")
+    short.add_argument("--placer", help=places)
+    short.add_argument("--device", default="cpu", help="cuda:0 for the first GPU")
+    short.add_argument("--actors", default="", help="for the games: cuda:0,cuda:1")
+    short.add_argument("--workers", type=int, default=league.WORKERS)
+    short.add_argument("--cards", default="data/cards.json")
+    short.add_argument("--out", default="data/finisher.npz", help="always starts anew")
+    short.add_argument("--size", default="24,128,32", help="numbers for a card, layers")
     placing = commands.add_parser("place", help="teach a network where characters stand")
     placing.add_argument("--hours", type=float, default=1, help="with earlier runs")
     placing.add_argument("--side", default="player", help="whose boards: or trained")
@@ -100,7 +112,7 @@ def main() -> int:
     placing.add_argument("--cards", default="data/cards.json")
     placing.add_argument("--out", default="data/placer.pt", help="goes on with this one")
     test = commands.add_parser("duel", help="compare two ways to play")
-    sides = "searcher, player, champion, network, critic or trained"
+    sides = "searcher, player, champion, network, critic, trained or finisher"
     test.add_argument("one", nargs="?", default="network", help=sides)
     test.add_argument("other", nargs="?", default="critic")
     test.add_argument("--games", type=int, default=400)
@@ -115,6 +127,7 @@ def main() -> int:
     test.add_argument("--champion", default="data/champion.pt", help=frozen)
     test.add_argument("--placer", help=f"for the player: {places}")
     test.add_argument("--champion-placer", help="the same for the champion")
+    test.add_argument("--finisher", help=finishes)
     trial = commands.add_parser("judge", help="test networks on new games")
     trial.add_argument("files", nargs="+", help="networks; the first plays")
     trial.add_argument("--games", type=int, default=160)
@@ -125,6 +138,7 @@ def main() -> int:
     trial.add_argument("--workers", type=int, default=league.WORKERS)
     trial.add_argument("--cards", default="data/cards.json")
     trial.add_argument("--placer", help=places)
+    trial.add_argument("--finisher", help=finishes)
     look = commands.add_parser("boards", help="the boards that win")
     look.add_argument("side", nargs="?", default="player", help=sides)
     look.add_argument("--against", help="on four of the eight seats")
@@ -139,6 +153,7 @@ def main() -> int:
     look.add_argument("--champion", default="data/champion.pt", help=frozen)
     look.add_argument("--placer", help=f"for the player: {places}")
     look.add_argument("--champion-placer", help="the same for the champion")
+    look.add_argument("--finisher", help=finishes)
     sign_in = commands.add_parser("login", help="sign the bot's account in, once")
     for command in (play, sign_in):
         command.add_argument("--account", default=ACCOUNT, help="login token file")
@@ -168,6 +183,8 @@ def main() -> int:
         return _player(args)
     if args.command == "place":
         return _place(args)
+    if args.command == "finisher":
+        return _finisher(args)
     if args.command == "judge":
         return _judge(args)
     if args.command == "boards":
@@ -363,7 +380,7 @@ def _player(args: argparse.Namespace) -> int:
             args.stage, args.cards, args.out, args.hours, args.workers, args.device,
             [name for name in args.actors.split(",") if name], args.start,
             batch=args.batch, check_games=args.check_games, champion=args.champion,
-            placer=args.placer,
+            placer=args.placer, finisher=args.finisher,
             **_search(args),
         ):  # fmt: skip
             print(", ".join(f"{k} {_short(v)}" for k, v in now.items()), flush=True)
@@ -392,6 +409,24 @@ def _place(args: argparse.Namespace) -> int:
     return 0
 
 
+def _finisher(args: argparse.Namespace) -> int:
+    try:
+        from . import finisher
+
+        for now in finisher.train(
+            args.cards, args.out, args.hours, args.workers, args.player, args.placer,
+            args.device, [name for name in args.actors.split(",") if name],
+            finisher.Size(*map(int, args.size.split(","))),
+        ):  # fmt: skip
+            print(", ".join(f"{k} {_short(v)}" for k, v in now.items()), flush=True)
+    except (ImportError, OSError, NotBuilt, TypeError, ValueError, RuntimeError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Stopped. The file is from the last report.", file=sys.stderr)
+    return 0
+
+
 def _search(args: argparse.Namespace) -> dict:
     """The settings of a search that were given."""
     given = {"tries": args.tries, "beta": args.beta}
@@ -399,7 +434,7 @@ def _search(args: argparse.Namespace) -> dict:
 
 
 def _networks(args: argparse.Namespace) -> dict[str, str]:
-    names = "network", "player", "champion", "placer", "champion placer"
+    names = "network", "player", "champion", "placer", "champion placer", "finisher"
     return {name: getattr(args, name.replace(" ", "_")) for name in names}
 
 
@@ -426,7 +461,7 @@ def _judge(args: argparse.Namespace) -> int:
 
         result = judging.judged(
             args.files, args.games, args.cards, args.device.split(","), args.workers,
-            args.first, placer=args.placer, **_search(args),
+            args.first, placer=args.placer, finisher=args.finisher, **_search(args),
         )  # fmt: skip
         for line in judging.report(result):
             print(line)
