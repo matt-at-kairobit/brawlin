@@ -109,6 +109,7 @@ class Players:
     def __init__(
         self, stage: str, cards, path, workers: int, devices: Sequence[str], first: int,
         tries: int = TRIES, beta: float = BETA, champion: str | Path | None = None,
+        placer: str | Path | None = None,
     ):  # fmt: skip
         for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
             os.environ.setdefault(name, "1")
@@ -116,6 +117,8 @@ class Players:
         networks = {} if stage == "copy" else {"player": path}
         if champion:
             networks["champion"] = champion
+        if placer:  # the same for both, so that only the shop makes a difference
+            networks |= {"placer": placer, "champion placer": placer}
         self.champion = champion is not None
         devices = list(devices)[:workers]
         count = len(devices)
@@ -289,22 +292,26 @@ def train(
     tries: int = TRIES,
     beta: float = BETA,
     champion: str | Path | None = None,
+    placer: str | Path | None = None,
 ) -> Iterator[dict]:
     """Learn until this stage has taken so long in all, and go on from the file if there
     is one. A new player starts with the value network of `start`, if given. The games
     are played on `actors`, or else on `device`. To improve, the search tries each option
     in `tries` worlds, and `beta` is how much a better value counts. Both may change when
     it goes on, and so may the `champion`: the file of another player, who takes two
-    seats in every game instead of the trained one."""
+    seats in every game instead of the trained one. `placer` is the file of a network
+    that says where the characters of both stand, instead of the rules."""
     self_play.check_search(tries, beta)
     if stage not in STAGES:
         raise ValueError(f"the stages are {', '.join(STAGES)}")
     path, engine = Path(path), Engine(catalog.load(cards))
     if stage != "copy" and not path.exists():
         raise ValueError(f"there is no {path} yet: let it copy first")
+    if (champion or placer) and stage == "copy":
+        raise ValueError("a player that copies plays no games of its own")
+    if placer and not Path(placer).exists():
+        raise ValueError(f"there is no {placer}")
     if champion:
-        if stage == "copy":
-            raise ValueError("a player that copies plays no games of its own")
         if not Path(champion).exists():
             raise ValueError(f"there is no {champion}")
         if Path(champion).resolve() == path.resolve():
@@ -325,7 +332,7 @@ def train(
     first = FIRST_SEED[stage] + about.get("earlier", 0)
     next, actors = first + about["games"], actors or [device]
     players = Players(
-        stage, cards, path, workers, actors, next, tries, beta, champion
+        stage, cards, path, workers, actors, next, tries, beta, champion, placer
     )  # fmt: skip
     with players as games:
         check = games.for_checks(check_games) if stage == "copy" else None

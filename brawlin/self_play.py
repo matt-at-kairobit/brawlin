@@ -12,6 +12,9 @@ Kinds of players:
     searcher     the player with a search, judged by itself: what it learns from
     champion     another large player that stays as it is: the one to beat
 
+The last three can have a network that places their characters (placing_net.py), also at
+the end of every line of a search. Without one, they stand where the rules say.
+
 `play` can keep decisions to learn from. Needs torch only for the last four.
 See docs/player.md.
 """
@@ -19,6 +22,7 @@ See docs/player.md.
 import random
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass, field, fields, replace
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -28,12 +32,29 @@ from .fast import Engine
 from .fast_game import FastGame
 from .fast_player import Mind, Turn
 from .fast_search import Search
+from .fast_shop import FastShop
 from .learned import KINDS, TRAINED, shipped
-from .tokens import Tokens, about, tokens
+from .placing import plain
+from .placing import seen as board_seen
+from .protocol import Zone
+from .tokens import PLAYER, Tokens, about, cards_at, tokens
 from .value_games import LOOSE, Positions
 
 SIDES = "trained", "critic", "network", "player", "searcher", "champion"
+PLACERS = {  # which network places the characters of whom, if there is one
+    "player": "placer", "searcher": "placer", "champion": "champion placer",
+}  # fmt: skip
+END = KINDS.index("end turn")
+# Of the player's numbers, what cannot matter in the next fight.
+IDLE = {
+    n for n, name in enumerate(PLAYER)
+    if name in ("gold", "xp", "bought", "locked", "done", "moves left")
+}  # fmt: skip
 SEATS = 8
+NEEDS = {
+    "network": "network", "player": "player", "searcher": "player",
+    "champion": "champion",
+}  # fmt: skip
 LEAST = 0.08  # as in ahead.py: how likely an option must be to be tried
 MOST = 3
 WORLDS = 16
@@ -47,7 +68,7 @@ SEARCHED = 0.5  # of the decisions; for the others it plays without
 
 _mind = _search = None  # in each process
 _tries, _beta = TRIES, BETA
-_nets: dict = {}  # "network", "player" and "champion": who to ask
+_nets: dict = {}  # who to ask, by the names in `prepare`
 
 
 @dataclass(frozen=True)
@@ -130,7 +151,8 @@ def prepare(
     beta: float = BETA,
 ) -> None:
     """`networks` has files for "network" (value.py), and for "player" and "champion"
-    (player.py). `tries` and `beta` are for the search of `searcher`."""
+    (player.py); and if they are not to be placed by the rules, "placer" and "champion
+    placer" (placing_net.py). `tries` and `beta` are for the search of `searcher`."""
     global _mind, _search, _tries, _beta
     _tries, _beta = tries, beta
     engine = Engine(catalog.load(cards))
@@ -149,6 +171,27 @@ def prepare(
             from .player import Player
 
             _nets[name] = Player.load(path, engine, device)
+    for name in set(PLACERS.values()):
+        if path := networks.get(name):
+            from .placing_net import Placer
+
+            _nets[name] = Placer.load(path, engine, device)
+
+
+def needed(
+    sides: Sequence[str], networks: dict[str, str | Path | None]
+) -> dict[str, str | Path]:
+    """Those of the networks that these players ask. All but the placers must be there."""
+    found = {}
+    for side in sides:
+        if side in NEEDS:
+            found[NEEDS[side]] = networks[NEEDS[side]]
+        if path := networks.get(PLACERS.get(side)):
+            found[PLACERS[side]] = path
+    for path in found.values():
+        if not Path(path).exists():
+            raise FileNotFoundError(f"there is no {path}")
+    return dict(sorted(found.items()))
 
 
 def check_search(tries: int, beta: float) -> None:
@@ -213,19 +256,31 @@ class _Going:
     kept: list[tuple] = field(default_factory=list)
 
 
-def _round(going: _Going, seat: int, record: Record | None, loose: int) -> Generator:
+def _round(
+    going: _Going, seat: int, record: Record | None, loose: int, watch=None
+) -> Generator:
     game, turn, rng = going.game, going.turns[seat], going.luck[seat]
     side = going.match.sides[seat]
     shop, round = game.shop(seat), game.table().round
     keep = record.keep if record and record.side == side else 0
+    placer = PLACERS.get(side)
+    placer = placer if placer in _nets else None
     while True:
         if turn.ending(shop):
+            if placer:
+                yield from _placed(placer, [(shop, partial(turn.place, shop))])
+                placer = None
             move = turn.choose(shop)
         else:
             row, target = yield from _decided(going, seat, side, turn, shop, rng, keep)
             if loose and rng.randrange(1000) < loose:
                 row = rng.choices(range(len(target)), target)[0]
+            if placer and turn.options(shop)[row][0] == END:
+                yield from _placed(placer, [(shop, partial(turn.place, shop))])
+                placer = None
             move = turn.take(shop, row)
+        if watch and shop.moves()[move][0] == 0:
+            watch(going.match, round, shop)
         game.apply(seat, move)
         table = game.table()
         if table.over or table.round != round or table.seats[seat].ready:
@@ -248,7 +303,8 @@ def _decided(going, seat, side, turn, shop, rng, keep) -> Generator:
             if rng.random() >= SEARCHED:
                 return first, chances
             tried = tries(chances, first, rng)
-            values = yield from _tried(turn, shop, rng, _tries, tried, "player")
+            placer = PLACERS[side] if PLACERS[side] in _nets else None
+            values = yield from _tried(turn, shop, rng, _tries, tried, "player", placer)
             chances = improved(chances, tried, values, _beta)
             best = best_kind(rows, chances)
     else:
@@ -274,13 +330,44 @@ def _decided(going, seat, side, turn, shop, rng, keep) -> Generator:
     return best, chances
 
 
-def _tried(turn, shop, rng, count, tried, judge) -> Generator:
+def _placed(placer: str, waiting: Sequence[tuple[FastShop, Callable]]) -> Generator:
+    """Asks where everyone is to stand in these shops, and tells whom it concerns."""
+    boards: dict[tuple, list] = {}
+    for shop, place in waiting:
+        if key := _fighting(shop.state()):
+            boards.setdefault(key, []).append((shop, place))
+    if not boards:
+        return
+    # In many lines of a search, the turn ends with the same board.
+    seen = [board_seen(plain(same[0][0])[0]) for same in boards.values()]
+    layouts = yield f"place {placer}", seen
+    for layout, same in zip(layouts, boards.values(), strict=True):
+        for _, place in same:
+            place(layout)
+
+
+def _fighting(state: Sequence[int]) -> tuple | None:
+    """What the next fight depends on, or nothing if there is nobody to move."""
+    start, wide = cards_at(state)
+    rows = [tuple(state[n : n + wide]) for n in range(start, start + state[start - 1] * wide, wide)]
+    rows = [row for row in rows if row[1] in (Zone.CHARACTER, Zone.TREASURE)]
+    if sum(row[1] == Zone.CHARACTER for row in rows) < 2:
+        return None
+    head = state[: start - 1]
+    return tuple(v for n, v in enumerate(head) if n - 1 not in IDLE), *rows
+
+
+def _tried(turn, shop, rng, count, tried, judge, placer=None) -> Generator:
     """The value of these options in each of `count` worlds."""
     worlds = [rng.getrandbits(64) for _ in range(count)]
     if judge is None:  # the critic, which is in the engine
         return _search.values(turn, shop, worlds, tried)
-    ends = _search.ends(turn, shop, worlds, tried)
-    flat = [end for row in ends for end in row]
+    if placer:
+        lines = _search.start(turn, shop, worlds, tried)
+        yield from _placed(placer, [(line.shop, line.place) for line in lines])
+        flat = [line.finish() for line in lines]
+    else:
+        flat = [end for row in _search.ends(turn, shop, worlds, tried) for end in row]
     # A number is what being knocked out is worth.
     alive = [n for n, end in enumerate(flat) if not isinstance(end, float)]
     values = np.array([end if isinstance(end, float) else 0.0 for end in flat])
@@ -296,10 +383,12 @@ def play(
     record: Record | None = None,
     loose: int = 0,
     ended: Callable[[Match, FastGame], None] | None = None,
+    watch: Callable[[Match, int, FastShop], None] | None = None,
 ) -> Decisions | None:
     """Plays them all to the end, and fills them in. Returns the decisions to learn from.
     `loose` choices of a thousand are left to chance, by how likely each option is.
-    `ended` gets every game that is over, to look at."""
+    `ended` gets every game that is over, to look at, and `watch` every round and shop
+    when someone ends the turn."""
     active = [
         _Going(
             match, FastGame(_mind.engine, match.seed),
@@ -314,7 +403,7 @@ def play(
         asked: dict[str, list] = {}
         for going in list(active):
             try:
-                _go_on(going, answers, asked, record, loose)
+                _go_on(going, answers, asked, record, loose, watch)
             except RuntimeError:  # of the engine, about a rule it does not manage
                 active.remove(going)
                 continue
@@ -329,14 +418,16 @@ def play(
     return Decisions.joined(kept) if kept else None
 
 
-def _go_on(going: _Going, answers: dict, asked: dict, record, loose: int) -> None:
+def _go_on(
+    going: _Going, answers: dict, asked: dict, record, loose: int, watch=None
+) -> None:
     """Until everyone in this game waits for an answer, or it is over."""
     game, players = going.game, going.players
     mine = []
     while True:
         if not players:
             for seat in game.waiting:
-                players[seat] = _round(going, seat, record, loose)
+                players[seat] = _round(going, seat, record, loose, watch)
         if not players:
             return
         for seat, player in list(players.items()):
@@ -361,6 +452,11 @@ def _answers(asked: dict[str, list]) -> dict:
             seen, rows = zip(*what, strict=True)
             answers = _nets[kind].decide(Decisions.of(seen, rows))
             found |= dict(zip(keys, answers, strict=True))
+        elif kind.startswith("place "):
+            players, things = map(np.stack, zip(*(b for part in what for b in part)))
+            layouts = _nets[kind.removeprefix("place ")].choose(players, things)
+            cuts = np.cumsum([len(part) for part in what])[:-1]
+            found |= dict(zip(keys, np.split(layouts, cuts), strict=True))
         else:
             judge = _nets[kind.removeprefix("judge ")]
             values = judge.values([one for part in what for one in part])

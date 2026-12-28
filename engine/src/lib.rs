@@ -20,7 +20,7 @@ use chance::{Chance, Luck};
 use fight::{Fight, Fighter, InHand, Outcome, Side, SLOTS};
 use game::Game;
 use player::{Mind, Sizes, Thought, Turn, Way};
-use search::{End, Judge, Rival, Rivals, Search};
+use search::{End, Judge, Line, Rival, Rivals, Search};
 use shop::{brawl, Act, Move, Shop};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::slice;
@@ -692,6 +692,23 @@ pub unsafe extern "C" fn turn_is_ending(turn: *const Turn, shop: *const Shop<'st
     (*turn).is_ending(&*shop) as i64
 }
 
+/// Says where everyone is to stand at the end of the turn: an arrangement of placing.rs.
+///
+/// # Safety
+/// As for `mind_choose`, and `layout` must have 7 numbers.
+#[no_mangle]
+pub unsafe extern "C" fn turn_place(
+    turn: *mut Turn,
+    shop: *const Shop<'static>,
+    layout: *const [i64; SLOTS],
+) -> i64 {
+    let (turn, shop, layout) = (&mut *turn, &*shop, &*layout);
+    guarded(|| {
+        turn.place(shop, layout);
+        0
+    })
+}
+
 /// All that a decision is made from, to compare: the number of options; what the network
 /// sees of the state; the five bags of cards, each after its size; and for every option
 /// what it sees, the card, the target, the score and the chance.
@@ -894,4 +911,91 @@ pub unsafe extern "C" fn search_run(
         }
         size as i64
     })
+}
+
+/// Every option in every world as in `search_run`, but only up to the end of the turn. The
+/// lines go to `out`, each to be used up by `line_finish` or freed with `line_free`.
+///
+/// # Safety
+/// As for `search_run`; `out` must have room for `count` times `seeds` lines.
+#[no_mangle]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn search_start(
+    search: *const Search<'static>,
+    mind: *const Mind<'static>,
+    turn: *const Turn,
+    shop: *const Shop<'static>,
+    options: *const i64,
+    count: usize,
+    worlds: *const u64,
+    seeds: usize,
+    out: *mut *mut Line<'static>,
+) -> i64 {
+    let (search, mind, turn, shop) = (&*search, &*mind, &*turn, &*shop);
+    let options = slice::from_raw_parts(options, count);
+    let worlds = slice::from_raw_parts(worlds, seeds);
+    guarded(|| {
+        let options: Vec<usize> = options.iter().map(|&option| option as usize).collect();
+        let lines = search.start(mind, turn, shop, &options, worlds);
+        let size = lines.len();
+        let out = slice::from_raw_parts_mut(out, size);
+        for (place, line) in out.iter_mut().zip(lines) {
+            *place = Box::into_raw(Box::new(line));
+        }
+        size as i64
+    })
+}
+
+/// The shop of a line. It belongs to the line: only look at it.
+///
+/// # Safety
+/// `line` must come from `search_start` and not be used up.
+#[no_mangle]
+pub unsafe extern "C" fn line_shop(line: *const Line<'static>) -> *const Shop<'static> {
+    &(*line).shop
+}
+
+/// As `turn_place`, for the turn of a line.
+///
+/// # Safety
+/// As for `line_shop`, and `layout` must have 7 numbers.
+#[no_mangle]
+pub unsafe extern "C" fn line_place(line: *mut Line<'static>, layout: *const [i64; SLOTS]) -> i64 {
+    let (line, layout) = (&mut *line, &*layout);
+    guarded(|| {
+        line.turn.place(&line.shop, layout);
+        0
+    })
+}
+
+/// Goes on to the start of the next round, and uses up the line. Writes the shop there, to
+/// be freed with `shop_free`, or null for a knockout, whose value goes to `out`.
+///
+/// # Safety
+/// All must come from their functions, and the line not be used again.
+#[no_mangle]
+pub unsafe extern "C" fn line_finish(
+    search: *const Search<'static>,
+    mind: *const Mind<'static>,
+    line: *mut Line<'static>,
+    out: *mut f64,
+    end: *mut *mut Shop<'static>,
+) -> i64 {
+    let (search, mind, line) = (&*search, &*mind, *Box::from_raw(line));
+    guarded(|| {
+        (*out, *end) = match search.finish(mind, line, 1) {
+            End::Out(value) => (value, std::ptr::null_mut()),
+            End::Next(shop) => (f64::NAN, Box::into_raw(shop)),
+        };
+        0
+    })
+}
+
+/// # Safety
+/// `line` must come from `search_start` and not be used up or used again.
+#[no_mangle]
+pub unsafe extern "C" fn line_free(line: *mut Line<'static>) {
+    if !line.is_null() {
+        drop(Box::from_raw(line));
+    }
 }

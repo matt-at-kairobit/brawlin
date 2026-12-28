@@ -5,6 +5,7 @@ use crate::cards::{keyword, tribe, Cards, Kind};
 use crate::chance::Luck;
 use crate::fight::SLOTS;
 use crate::places::{arrange, Standing};
+use crate::placing::NOBODY_HERE;
 use crate::rate::{Around, Meaning, Rate, Unit};
 use crate::shop::{Act, Id, Marks, Move, Shop, Zone, NO_CARD};
 
@@ -265,6 +266,27 @@ impl Turn {
         let ending = self.round == shop.round && self.ending;
         let short = || shop.moves_left <= shop.in_zone(Zone::Character).len() as i64 + 2;
         shop.picks.is_empty() && (ending || short())
+    }
+
+    /// Everyone is to stand here, and not where the rules say: for every slot a character
+    /// by its place among those on the board, or nobody, as in placing.rs.
+    pub fn place(&mut self, shop: &Shop, layout: &[i64; SLOTS]) {
+        // In the order of the cards. That of `in_zone` is by slot.
+        let here = shop.items.iter().filter(|i| i.zone == Zone::Character);
+        let board: Vec<Id> = here.map(|item| item.id).collect();
+        let slots = layout.iter().enumerate();
+        let places: Vec<(usize, Id)> = slots
+            .filter(|(_, &who)| who != NOBODY_HERE)
+            .map(|(slot, &who)| (slot, board[who as usize]))
+            .collect();
+        let all = |id| places.iter().any(|&(_, placed)| placed == id);
+        assert!(
+            places.len() == board.len() && board.iter().all(|&id| all(id)),
+            "someone is missing"
+        );
+        self.begin(shop);
+        self.places = places;
+        self.arranged.clear();
     }
 
     /// Forgets an earlier round.

@@ -61,6 +61,14 @@ class PlacingNetTest(unittest.TestCase):
             scores = placer.scores(whole)[0].numpy()
         self.assertTrue((np.diff(scores) <= 1e-5).all())
 
+    def test_many_boards_at_once(self):
+        placer, some = self.new(), self.lessons.take(slice(0, 40))
+        torch.nn.init.normal_(placer.network.direct.weight)
+        torch.nn.init.normal_(placer.network.brings.weight)
+        together = placer.choose(some.player, some.things)
+        alone = [placer.best(*one) for one in zip(some.player, some.things, strict=True)]
+        self.assertEqual(together.tolist(), np.array(alone).tolist())
+
     def test_it_learns_and_is_kept(self):
         placer, lessons = self.new(), self.lessons
         steps = torch.optim.AdamW(placer.network.parameters(), 3e-3)

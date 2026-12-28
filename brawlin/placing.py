@@ -169,11 +169,18 @@ class Lessons:
 
     player: np.ndarray
     things: np.ndarray
-    layouts: np.ndarray  # TRIES for each; the first is how our rules place them
+    layouts: np.ndarray  # TRIES for each; the first is how they stood
     worth: np.ndarray
 
     def __len__(self) -> int:
         return len(self.player)
+
+    def take(self, chosen) -> "Lessons":
+        return Lessons(*(getattr(self, name)[chosen] for name in self.__dict__))
+
+    @classmethod
+    def of(cls, kept: Sequence[tuple]) -> "Lessons | None":
+        return cls(*map(np.stack, zip(*kept, strict=True))) if kept else None
 
     @classmethod
     def joined(cls, parts: Sequence["Lessons"]) -> "Lessons":
@@ -231,14 +238,17 @@ def lessons(
         rng = np.random.default_rng([seed, 1])
         try:
             for _, shops in rounds(seed):
-                for n in np.flatnonzero(rng.random(len(shops)) < SHARE):
-                    if lesson := _lesson(shops, n, rng, propose, fights):
-                        kept.append(lesson)
+                kept += taught(shops, rng, propose, fights)
         except RuntimeError:  # of the engine, about a rule it does not manage
             failed += 1
-    if not kept:
-        return None, failed
-    return Lessons(*map(np.stack, zip(*kept, strict=True))), failed
+    return Lessons.of(kept), failed
+
+
+def taught(shops: Sequence[FastShop], rng, propose=None, fights: int = FIRST) -> list:
+    """Lessons, not joined yet, from what some players bring to the fights of a round."""
+    chosen = np.flatnonzero(rng.random(len(shops)) < SHARE)
+    found = [_lesson(shops, n, rng, propose, fights) for n in chosen]
+    return [lesson for lesson in found if lesson]
 
 
 def some_rivals(shops: Sequence[FastShop], n: int, rng) -> list[FastShop]:

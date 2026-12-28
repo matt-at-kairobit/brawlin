@@ -55,10 +55,12 @@ def judged(
     first: int = 0,
     tries: int = TRIES,
     beta: float = BETA,
+    placer: str | Path | None = None,
 ) -> tuple[Positions, list[Verdict]]:
-    """The positions, and what each network makes of them. The first plays."""
+    """The positions, and what each network makes of them. The first plays, and `placer`
+    may say where its characters stand."""
     check_search(tries, beta)
-    for path in paths:
+    for path in [*paths, *([placer] if placer else [])]:
         if not Path(path).exists():
             raise FileNotFoundError(f"there is no {path}")
     engine = Engine(catalog.load(cards))
@@ -69,7 +71,7 @@ def judged(
     seeds = range(FIRST_SEED + first, FIRST_SEED + first + games)
     # They read the file themselves, which must stay as it is until they are done.
     with Players(
-        "improve", cards, paths[0], workers, devices, 0, tries, beta
+        "improve", cards, paths[0], workers, devices, 0, tries, beta, placer=placer
     ) as players:  # fmt: skip
         jobs = [
             players.pools[n // size % len(players.pools)].submit(

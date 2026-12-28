@@ -19,7 +19,6 @@ from pathlib import Path
 from statistics import mean, median
 
 from . import self_play
-from .duel import NEEDS
 from .self_play import SEATS, SIDES, Match
 from .tokens import AT, KINDS, PLAYER, tokens
 
@@ -108,11 +107,7 @@ def winners(
     against = against or side
     if not {side, against} <= set(SIDES):
         raise ValueError(f"the players are {', '.join(SIDES)}")
-    needed = {NEEDS[name] for name in (side, against) if name in NEEDS}
-    networks = {name: networks[name] for name in sorted(needed)}
-    for path in networks.values():
-        if not Path(path).exists():
-            raise FileNotFoundError(f"there is no {path}")
+    networks = self_play.needed((side, against), networks)
     for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ.setdefault(name, "1")
     seeds = range(first, first + games)

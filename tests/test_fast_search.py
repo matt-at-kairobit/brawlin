@@ -17,6 +17,7 @@ try:
     from brawlin.fast_player import Mind, Turn
     from brawlin.fast_search import SameLuckLook, Search
     from brawlin.learned import TRAINED, shipped
+    from brawlin.placing import standing, units
     from brawlin.train import Critic
 except ImportError:
     np = None
@@ -149,6 +150,50 @@ class FastSearchTest(unittest.TestCase):
         turn = Turn(self.mind)
         ends = self.search.ends(turn, shop, [1, 2])
         self.assertEqual(ends, self.search.values(turn, shop, [1, 2]).tolist())
+
+    def later(self, seed, rounds=6):
+        """Someone with some characters, and a turn that is not over."""
+        game = FastGame(self.engine, seed)
+        for _ in range(rounds):
+            self.mind.play_round(game)
+        return Turn(self.mind), game.shop(game.waiting[0]), game
+
+    def test_lines_that_wait_come_to_the_same(self):
+        for seed in range(4):
+            turn, shop, _game = self.later(seed)
+            options = range(min(4, len(turn.think(shop).chances)))
+            ends = self.search.ends(turn, shop, [1, 2, 3], options)
+            lines = self.search.start(turn, shop, [1, 2, 3], options)
+            for line, end in zip(lines, (e for row in ends for e in row), strict=True):
+                other = line.finish()
+                if isinstance(end, float):
+                    self.assertEqual(other, end)
+                else:
+                    self.assertEqual(other.state(), end.state())
+
+    def test_everyone_stands_where_they_are_told(self):
+        rng, placed = np.random.default_rng(1), 0
+        for seed in range(4):
+            turn, shop, _game = self.later(seed)
+            for line in self.search.start(turn, shop, [1, 2], [0]):
+                board = units(line.shop)
+                layout = rng.permutation([*range(len(board)), *[-1] * (7 - len(board))])
+                line.place(layout)
+                after = line.finish()
+                if isinstance(after, float):
+                    continue
+                if units(after)[:, 1].tolist() != board[:, 1].tolist():
+                    continue  # one turned into something else after the fight
+                self.assertEqual(standing(units(after)).tolist(), layout.tolist())
+                placed += 1
+        self.assertGreater(placed, 3)
+
+    def test_nobody_may_be_left_out(self):
+        turn, shop, _game = self.later(1)
+        with self.assertRaises(RuntimeError):
+            turn.place(shop, [-1] * 7)
+        with self.assertRaisesRegex(ValueError, "each slot"):
+            turn.place(shop, [0, 1])
 
     def test_there_must_be_such_an_option(self):
         turn, shop = self.shop()

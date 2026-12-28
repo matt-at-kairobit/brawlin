@@ -25,9 +25,11 @@ from .fast import MASK, PROBLEMS, Engine, Luck, SameLuck
 from .fast_player import STATE, Turn
 from .fast_shop import FastShop, checked
 from .learned import BAGS, Option
+from .moves import BOARD_SLOTS
 from .shop import Shop, Stock
 
 TABLES = "state", "cards", "bias", "second", "second bias", "guess", "middle"
+SLOTS = len(BOARD_SLOTS)
 MOST = 1024  # options of a decision; there are hardly ever 100
 
 
@@ -92,6 +94,21 @@ class Search:
             for row in values.tolist()
         ]
 
+    def start(
+        self, turn: Turn, shop: FastShop, worlds: Sequence[int], options: Sequence[int]
+    ) -> list["Line"]:
+        """The same lines, one option after the other, that wait where only places are
+        left to change."""
+        tried = np.array(options, np.int64)
+        seeds = np.array([seed & MASK for seed in worlds], np.uint64)
+        out = (ctypes.c_void_p * (len(tried) * len(seeds)))()
+        size = checked(self._library.search_start(
+            self.pointer, turn.mind.pointer, turn.pointer, shop.pointer,
+            _at(tried, ctypes.c_int64), len(tried),
+            _at(seeds, ctypes.c_uint64), len(seeds), out,
+        ))  # fmt: skip
+        return [Line(self, turn.mind, pointer) for pointer in out[:size]]
+
     def _run(self, turn, shop, worlds, options, rounds, ends) -> np.ndarray:
         tried = np.array(options, np.int64)
         seeds = np.array([seed & MASK for seed in worlds], np.uint64)
@@ -103,6 +120,44 @@ class Search:
             _at(out, ctypes.c_double), ends, len(out),
         ))  # fmt: skip
         return out[:size].reshape(-1, len(seeds))
+
+
+class Line:
+    """An option in one world, played to the end of the turn."""
+
+    def __init__(self, search: Search, mind, pointer: int):
+        self.search, self.mind, self.pointer = search, mind, pointer
+
+    def __del__(self):
+        if getattr(self, "pointer", None):
+            self.search._library.line_free(self.pointer)
+
+    @property
+    def shop(self) -> FastShop:
+        """Only to look at, before `finish`."""
+        return FastShop.borrowed(
+            self.search.engine, self, self.search._library.line_shop(self.pointer)
+        )
+
+    def place(self, layout: np.ndarray) -> None:
+        """As Turn.place."""
+        layout = np.array(layout, np.int64)
+        if layout.shape != (SLOTS,):
+            raise ValueError("an arrangement has a number for each slot")
+        checked(
+            self.search._library.line_place(self.pointer, _at(layout, ctypes.c_int64))
+        )
+
+    def finish(self) -> FastShop | float:
+        """As in `ends`, and after that the line is used up."""
+        pointer, self.pointer = self.pointer, None
+        value, end = ctypes.c_double(), ctypes.c_void_p()
+        library = self.search._library
+        checked(library.line_finish(
+            self.search.pointer, self.mind.pointer, pointer,
+            ctypes.byref(value), ctypes.byref(end),
+        ))  # fmt: skip
+        return FastShop.at(self.search.engine, end.value) if end.value else value.value
 
 
 class SameLuckLook(LookAhead):

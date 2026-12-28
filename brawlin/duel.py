@@ -20,10 +20,6 @@ import numpy as np
 from . import self_play
 from .self_play import BETA, SEATS, SIDES, TRIES, Match
 
-NEEDS = {
-    "network": "network", "player": "player", "searcher": "player",
-    "champion": "champion",
-}  # fmt: skip
 AT_ONCE = 8  # pairs of games in one job, which ask the network together
 
 
@@ -67,16 +63,13 @@ def duel(
     beta: float = BETA,
 ) -> Iterator[dict]:
     """Tells after every job how far `one` is ahead so far. `networks` has files for
-    "network", "player" and "champion"; those that nobody needs are not read. A searcher tries each
+    "network", "player" and "champion", and for "placer" and "champion placer" if those
+    two are not to be placed by the rules; those that nobody needs are not read. A searcher tries each
     option in `tries` worlds, and `beta` is how much a better value counts."""
     self_play.check_search(tries, beta)
     if one == other or not {one, other} <= set(SIDES):
         raise ValueError(f"two different sides of {', '.join(SIDES)}")
-    needed = {NEEDS[side] for side in (one, other) if side in NEEDS}
-    networks = {name: networks[name] for name in sorted(needed)}
-    for path in networks.values():
-        if not Path(path).exists():
-            raise FileNotFoundError(f"there is no {path}")
+    networks = self_play.needed((one, other), networks)
     for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ.setdefault(name, "1")
     seeds = range(first, first + max(1, games // 2))

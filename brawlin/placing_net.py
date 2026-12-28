@@ -26,6 +26,8 @@ from .value import Network, Size
 
 SMALL = Size(width=128, layers=3, heads=4)
 BRINGS = 64  # numbers that a character brings to a slot
+AT_ONCE = 32  # boards whose arrangements are all scored together
+ROWS = range(4), range(4, SLOTS)
 BOARD = KINDS.index("board")
 
 
@@ -35,6 +37,20 @@ def arrangements(count: int) -> np.ndarray:
     found = np.full((len(filled), SLOTS), -1)
     np.put_along_axis(found, filled, np.arange(count)[None], axis=1)
     return found
+
+
+class Ways:
+    """All arrangements of so many characters, and the ways to fill each row."""
+
+    def __init__(self, count: int, device="cpu"):
+        layouts = arrangements(count)
+        self.layouts = torch.tensor(layouts, device=device)
+        self.halves = []
+        for slots in ROWS:
+            part = np.where(layouts < 0, SLOTS, layouts)[:, slots]
+            who, at = np.unique(part, axis=0, return_inverse=True)
+            found = (torch.tensor(n.astype(np.int64), device=device) for n in (who, at.ravel()))
+            self.halves.append((slots, *found))
 
 
 class PlacingNetwork(Network):
@@ -70,12 +86,26 @@ class PlacingNetwork(Network):
         return self.whole(whole)[..., 0] + direct[board, who, slot].sum(2)
 
 
+    def score_all(self, read: tuple, ways: "Ways") -> torch.Tensor:
+        """The same for each board, of all arrangements. The first layer is applied before
+        adding up, and each half of the board is added up once for all that share it."""
+        brings, direct = read
+        first, bend, last = self.whole
+        brings = nn.functional.linear(brings, first.weight)
+        whole, more = first.bias, 0
+        for slots, who, at in ways.halves:
+            here = torch.arange(len(slots), device=who.device) + slots[0]
+            whole = whole + brings[:, who, here].sum(2)[:, at]
+            more = more + direct[:, who, here].sum(2)[:, at]
+        return last(bend(whole))[..., 0] + more
+
+
 class Placer:
     def __init__(self, network: PlacingNetwork, cards: list[int], device="cpu"):
         self.network, self.cards = network.to(device), cards
         self.device = torch.device(device)
         self.about = {"boards": 0, "steps": 0, "seconds": 0.0}
-        self.all = {n: torch.tensor(arrangements(n), device=device) for n in range(8)}
+        self.all = {n: Ways(n, device) for n in range(SLOTS + 1)}
 
     @classmethod
     def new(cls, engine: Engine, size: Size = SMALL, device="cpu") -> "Placer":
@@ -132,9 +162,24 @@ class Placer:
         self.network.eval()
         units = int(((things[:SLOTS, 0] == BOARD) & (things[:SLOTS, 1] > 0)).sum())
         read = self.network.read(self._tensor(player[None]), self._tensor(things[None]))
-        layouts = self.all[units]
-        scores = self.network.score(read, layouts[None])[0]
+        layouts = self.all[units].layouts
+        scores = self.network.score_all(read, self.all[units])[0]
         return layouts[scores.topk(min(count, len(layouts))).indices].cpu().numpy()
+
+    @torch.inference_mode()
+    def choose(self, players: np.ndarray, things: np.ndarray) -> np.ndarray:
+        """The best arrangement of each of many boards."""
+        self.network.eval()
+        here = (things[:, :SLOTS, 0] == BOARD) & (things[:, :SLOTS, 1] > 0)
+        units, found = here.sum(1), np.empty((len(players), SLOTS), np.int64)
+        brings, direct = self.network.read(self._tensor(players), self._tensor(things))
+        for count in np.unique(units):
+            same, ways = np.flatnonzero(units == count), self.all[int(count)]
+            for start in range(0, len(same), AT_ONCE):
+                part = same[start : start + AT_ONCE]
+                scores = self.network.score_all((brings[part], direct[part]), ways)
+                found[part] = ways.layouts[scores.argmax(1)].cpu().numpy()
+        return found
 
     def best(self, player: np.ndarray, things: np.ndarray) -> np.ndarray:
         return self.ranked(player, things)[0]

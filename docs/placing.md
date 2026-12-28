@@ -1,8 +1,15 @@
 # Learning where characters stand
 
 The [fixed rules](positions.md) know nothing about Good Boy, Magic Sword +100 or Horn of Olympus. A
-small network can learn that from fights. **No bot and no training uses it yet**, and the scripts
-that made the numbers here are not in the repository.
+small network can learn that from fights, and then place the characters of the
+[large player](player.md) in games, duels and training. **No live bot uses it yet.**
+
+    python -m brawlin place --side player --player data/player.pt --hours 1 --device cuda:0
+    python -m brawlin duel player champion --placer data/placer.pt
+    python -m brawlin player improve --placer data/placer.pt --champion data/champion.pt
+
+`--side trained` learns from the boards of the small player, and needs no large one. The network
+is kept in `data/placer.pt`, which is not in git, and the same command goes on with it.
 
 ## The teacher
 
@@ -21,6 +28,19 @@ what each character would bring to each slot, and from that scores all arrangeme
 It learned from 38,000 boards of the `trained` player with 80 arrangements each, by swaps from our
 rules and by chance. Then it learned from as many again, where it had proposed 40 of the 80 itself.
 
+[`placing_training.py`](../brawlin/placing_training.py) does both at once: some processes play and
+fight, the network learns from what they find, and they go on with its newest version. Progress:
+`explained` is how much of the differences between arrangements it knows on boards that it never
+learns from, and `better than they stood` what its favourite there gains over how they stood.
+
+## In games
+
+At the end of a turn, the network is asked once and the engine moves everyone there. That fits in the
+limit of moves, as the turn ends in time for it. In a [search](fast-engine.md) every line stops at the
+end of the turn, is placed and then goes on to the fight. Many lines end with the same board, which
+is asked about only once. In a duel `--placer` is for the player and `--champion-placer` for the
+champion. In training both get the same one, so that only the shop makes a difference.
+
 ## Does it help?
 
 Boards from new games, wins minus losses for each fight, compared with the fixed rules:
@@ -37,6 +57,10 @@ The search is chosen and measured against the same opponents, so its number is a
 Whole games, four seats of `trained` with the network and four with the rules, each game played
 twice with the seats swapped: **0.28 ± 0.14 places better** in 384 games, 56% of the wins.
 
+The same with a small player of the large kind (6 minutes of training), by `duel player champion`
+with one file for both and `--placer` for one: **0.42 ± 0.15 places better** in 400 games, 61% of
+the wins.
+
 On a board with Good Boy, it puts Good Boy first with Merlin and Trophy Hunter, with and without
 Magic Sword +100. Nobody told it to.
 
@@ -44,5 +68,7 @@ Magic Sword +100. Nobody told it to.
 
 - It learned from boards of the `trained` player. Those of the large player are stronger and may
   need boards of their own.
-- Every move costs time in a live game, and moves count towards the limit of a turn. The network
-  does not know that yet, and moves more characters than the rules do.
+- Every move costs time in a live game. The network does not know that, and moves more characters
+  than the rules do.
+- Without a GPU a search takes about three times as long with it. It was not measured on a GPU.
+- `trained` and the search of the old bots still follow the rules.

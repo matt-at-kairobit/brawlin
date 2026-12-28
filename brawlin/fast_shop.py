@@ -63,11 +63,17 @@ class FastShop:
     @classmethod
     def of(cls, engine: Engine, game, seat: int) -> "FastShop":
         """That of a player in a FastGame, only to look at."""
-        shop = cls.__new__(cls)
-        shop.engine, shop._library, shop._game = engine, engine.library, game
-        shop.pointer = engine.library.game_shop(game.pointer, seat)
-        if not shop.pointer:
+        pointer = engine.library.game_shop(game.pointer, seat)
+        if not pointer:
             raise IndexError("no such player")
+        return cls.borrowed(engine, game, pointer)
+
+    @classmethod
+    def borrowed(cls, engine: Engine, owner, pointer: int) -> "FastShop":
+        """One that belongs to a game or a line of a search, which stays as long."""
+        shop = cls.__new__(cls)
+        shop.engine, shop._library, shop._game = engine, engine.library, owner
+        shop.pointer = pointer
         return shop
 
     @classmethod

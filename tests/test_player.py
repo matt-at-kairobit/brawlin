@@ -18,8 +18,12 @@ try:
     from brawlin.fast_game import FastGame
     from brawlin.fast_player import Turn
     from brawlin.learned import KINDS, TRAINED, favourite, shipped
+    from brawlin.placing import standing, units
     from brawlin.self_play import Decisions, Match, Record
     from brawlin.tokens import AT, about, tokens
+    from brawlin.tokens import KINDS as THINGS
+
+    KIND_BOARD = THINGS.index("board")
 except ImportError:
     np = None
 try:
@@ -112,6 +116,58 @@ class SelfPlayTest(unittest.TestCase):
                 if mean(ahead) > max(stdev(ahead) / 4, lead):
                     best, lead = n, mean(ahead)
             self.assertEqual(self_play.chosen(np.array(rows)), best)
+
+    def test_a_network_places_the_characters(self):
+        """Also at the ends of the search, but only for those who have one."""
+
+        class Backwards:
+            boards = 0
+
+            def choose(self, players, things):
+                self.boards += len(players)
+                here = (things[:, :7, 0] == KIND_BOARD) & (things[:, :7, 1] > 0)
+                return np.array([
+                    [*range(count)][::-1] + [-1] * (7 - count) for count in here.sum(1)
+                ])  # fmt: skip
+
+        class Buyer:
+            def decide(self, decisions):
+                likes = dict.fromkeys(range(len(KINDS)), 0.01)
+                likes |= {KINDS.index(kind): n for n, kind in
+                          enumerate(("end turn", "buy", "play", "pick"), 1)}  # fmt: skip
+                rows = np.split(decisions.options, np.cumsum(decisions.counts)[:-1])
+                found = [np.array([10.0 ** likes[k] for k in row[:, 0]]) for row in rows]
+                return [(one / one.sum()).astype(np.float32) for one in found]
+
+            def values(self, positions):
+                return np.zeros(len(positions))
+
+        placer, buyer, seen = Backwards(), Buyer(), {"player": [], "searcher": [], "champion": []}
+
+        def watch(match, round, shop):
+            board = units(shop)
+            backwards = [*range(len(board))][::-1] + [-1] * (7 - len(board))
+            if len(board) > 1:
+                same = standing(board).tolist() == backwards
+                seen[match.sides[0]].append(same)
+
+        for side in seen:
+            nets = {"player": buyer, "champion": buyer, "placer": placer}
+            with mock.patch.dict(self_play._nets, nets):
+                self_play.play([Match(1, [side] * 8)], watch=watch)
+        self.assertGreater(np.mean(seen["player"]), 0.95)
+        self.assertGreater(np.mean(seen["searcher"]), 0.95)
+        self.assertLess(np.mean(seen["champion"]), 0.2)
+        self.assertGreater(placer.boards, len(seen["player"]) + len(seen["searcher"]))
+
+    def test_which_networks_are_needed(self):
+        files = {"player": __file__, "champion": "no.pt", "placer": None}
+        self.assertEqual(self_play.needed(["player"], files), {"player": __file__})
+        files |= {"placer": __file__, "champion placer": "no.pt"}
+        found = self_play.needed(["searcher", "trained"], files)
+        self.assertEqual(list(found), ["placer", "player"])
+        with self.assertRaisesRegex(FileNotFoundError, "there is no no.pt"):
+            self_play.needed(["champion"], files)
 
     def test_what_a_search_finds_makes_options_likelier(self):
         before = np.array([0.5, 0.3, 0.15, 0.05, 0.0])

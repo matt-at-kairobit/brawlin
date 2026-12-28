@@ -152,14 +152,35 @@ impl<'a> Search<'a> {
         rounds: usize,
         seed: u64,
     ) -> End<'a> {
-        // The shop has its own luck: however often it is used, the rivals stay the same.
-        let mut world = Luck::new(Chance::Seed(seed));
-        let mut shop = shop.clone();
-        shop.luck = Luck::new(Chance::Seed(world.seed()));
-        let mut turn = turn.follow(shop.round, choice);
-        if choice.way != Way::EndTurn {
-            shop.apply(choice.step);
+        self.finish(mind, Line::new(mind, turn, shop, choice, seed), rounds)
+    }
+
+    /// Lines as in `run`, that wait where only places are left to change.
+    pub fn start(
+        &self,
+        mind: &Mind,
+        turn: &Turn,
+        shop: &Shop<'a>,
+        options: &[usize],
+        worlds: &[u64],
+    ) -> Vec<Line<'a>> {
+        let choices = mind.think(turn, shop).choices;
+        let mut found = Vec::with_capacity(options.len() * worlds.len());
+        for &option in options {
+            for &seed in worlds {
+                found.push(Line::new(mind, turn, shop, &choices[option], seed));
+            }
         }
+        found
+    }
+
+    /// The rest of the turn, the fight, and more rounds if there are to be any.
+    pub fn finish(&self, mind: &Mind, line: Line<'a>, rounds: usize) -> End<'a> {
+        let Line {
+            mut shop,
+            mut turn,
+            mut world,
+        } = line;
         for _ in 0..rounds {
             while !shop.is_over() {
                 shop.apply(mind.choose(&mut turn, &shop));
@@ -178,5 +199,30 @@ impl<'a> Search<'a> {
             shop.next_round();
         }
         End::Next(Box::new(shop))
+    }
+}
+
+/// An option in one world, up to the end of the turn. Someone may say where everyone is
+/// to stand (`Turn::place`) before the search goes on with it.
+pub struct Line<'a> {
+    pub shop: Shop<'a>,
+    pub turn: Turn,
+    world: Luck<'a>,
+}
+
+impl<'a> Line<'a> {
+    fn new(mind: &Mind, turn: &Turn, shop: &Shop<'a>, choice: &Choice, seed: u64) -> Self {
+        // The shop has its own luck: however often it is used, the rivals stay the same.
+        let mut world = Luck::new(Chance::Seed(seed));
+        let mut shop = shop.clone();
+        shop.luck = Luck::new(Chance::Seed(world.seed()));
+        let mut turn = turn.follow(shop.round, choice);
+        if choice.way != Way::EndTurn {
+            shop.apply(choice.step);
+        }
+        while !shop.is_over() && !turn.is_ending(&shop) {
+            shop.apply(mind.choose(&mut turn, &shop));
+        }
+        Line { shop, turn, world }
     }
 }

@@ -89,6 +89,16 @@ def main() -> int:
     pupil.add_argument("--out", default="data/player.pt")
     frozen = "the player to beat, which stays as it is"
     pupil.add_argument("--champion", help=f"{frozen}; without it, the trained one")
+    places = "a network that places the characters; without it, the rules do"
+    pupil.add_argument("--placer", help=places)
+    placing = commands.add_parser("place", help="teach a network where characters stand")
+    placing.add_argument("--hours", type=float, default=1, help="with earlier runs")
+    placing.add_argument("--side", default="player", help="whose boards: or trained")
+    placing.add_argument("--player", default="data/player.pt")
+    placing.add_argument("--device", default="cpu", help="cuda:0 for the first GPU")
+    placing.add_argument("--workers", type=int, default=league.WORKERS)
+    placing.add_argument("--cards", default="data/cards.json")
+    placing.add_argument("--out", default="data/placer.pt", help="goes on with this one")
     test = commands.add_parser("duel", help="compare two ways to play")
     sides = "searcher, player, champion, network, critic or trained"
     test.add_argument("one", nargs="?", default="network", help=sides)
@@ -103,6 +113,8 @@ def main() -> int:
     test.add_argument("--network", default="data/value.pt")
     test.add_argument("--player", default="data/player.pt")
     test.add_argument("--champion", default="data/champion.pt", help=frozen)
+    test.add_argument("--placer", help=f"for the player: {places}")
+    test.add_argument("--champion-placer", help="the same for the champion")
     trial = commands.add_parser("judge", help="test networks on new games")
     trial.add_argument("files", nargs="+", help="networks; the first plays")
     trial.add_argument("--games", type=int, default=160)
@@ -112,6 +124,7 @@ def main() -> int:
     trial.add_argument("--device", default="cpu", help="cuda:0, or cuda:0,cuda:1 for two")
     trial.add_argument("--workers", type=int, default=league.WORKERS)
     trial.add_argument("--cards", default="data/cards.json")
+    trial.add_argument("--placer", help=places)
     look = commands.add_parser("boards", help="the boards that win")
     look.add_argument("side", nargs="?", default="player", help=sides)
     look.add_argument("--against", help="on four of the eight seats")
@@ -124,6 +137,8 @@ def main() -> int:
     look.add_argument("--network", default="data/value.pt")
     look.add_argument("--player", default="data/player.pt")
     look.add_argument("--champion", default="data/champion.pt", help=frozen)
+    look.add_argument("--placer", help=f"for the player: {places}")
+    look.add_argument("--champion-placer", help="the same for the champion")
     sign_in = commands.add_parser("login", help="sign the bot's account in, once")
     for command in (play, sign_in):
         command.add_argument("--account", default=ACCOUNT, help="login token file")
@@ -151,6 +166,8 @@ def main() -> int:
         return _value(args)
     if args.command == "player":
         return _player(args)
+    if args.command == "place":
+        return _place(args)
     if args.command == "judge":
         return _judge(args)
     if args.command == "boards":
@@ -346,7 +363,25 @@ def _player(args: argparse.Namespace) -> int:
             args.stage, args.cards, args.out, args.hours, args.workers, args.device,
             [name for name in args.actors.split(",") if name], args.start,
             batch=args.batch, check_games=args.check_games, champion=args.champion,
+            placer=args.placer,
             **_search(args),
+        ):  # fmt: skip
+            print(", ".join(f"{k} {_short(v)}" for k, v in now.items()), flush=True)
+    except (ImportError, OSError, NotBuilt, ValueError, RuntimeError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("Stopped. It goes on from the last report next time.", file=sys.stderr)
+    return 0
+
+
+def _place(args: argparse.Namespace) -> int:
+    try:
+        from . import placing_training
+
+        for now in placing_training.train(
+            args.cards, args.out, args.hours, args.workers, args.side, args.player,
+            args.device,
         ):  # fmt: skip
             print(", ".join(f"{k} {_short(v)}" for k, v in now.items()), flush=True)
     except (ImportError, OSError, NotBuilt, ValueError, RuntimeError) as error:
@@ -364,7 +399,8 @@ def _search(args: argparse.Namespace) -> dict:
 
 
 def _networks(args: argparse.Namespace) -> dict[str, str]:
-    return {name: getattr(args, name) for name in ("network", "player", "champion")}
+    names = "network", "player", "champion", "placer", "champion placer"
+    return {name: getattr(args, name.replace(" ", "_")) for name in names}
 
 
 def _duel(args: argparse.Namespace) -> int:
@@ -390,7 +426,7 @@ def _judge(args: argparse.Namespace) -> int:
 
         result = judging.judged(
             args.files, args.games, args.cards, args.device.split(","), args.workers,
-            args.first, **_search(args),
+            args.first, placer=args.placer, **_search(args),
         )  # fmt: skip
         for line in judging.report(result):
             print(line)

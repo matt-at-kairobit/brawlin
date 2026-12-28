@@ -17,7 +17,7 @@ the value network in `data/value.pt`. It plays its own games, offline. No bot us
 It is the [value network](value.md) with a token for each option: what is done (buy, sell, cast ...),
 and exactly which card and which target it is about, also if there are two equal ones. The options
 are those of the trained player: legal moves without the ones that come to the same. Where cards
-stand and how a turn ends still follow the rules.
+stand follows the rules, or [a network of its own](placing.md) with `--placer`.
 
 Options look at the table and at each other, but the table does not look at the options. So:
 

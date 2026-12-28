@@ -23,6 +23,7 @@ from .fast_game import FastGame
 from .fast_shop import FastShop, checked, read
 from .learned import BAGS, KINDS, NOTHING, Model, View
 from .learned import TRIBES as SHOWN_TRIBES
+from .moves import BOARD_SLOTS
 from .positions import DOUBLE_SLAY, FRAGILE, OTHER_SUPPORT
 
 STATE = 24 + len(SHOWN_TRIBES)
@@ -76,6 +77,9 @@ class Mind:
         )
 
 
+SLOTS = len(BOARD_SLOTS)
+
+
 class Turn:
     """One player, with what it remembers during a round."""
 
@@ -102,6 +106,15 @@ class Turn:
     def ending(self, shop: FastShop) -> bool:
         """It has decided to end the turn: `choose` puts everyone in their place."""
         return bool(self._library.turn_is_ending(self.pointer, shop.pointer))
+
+    def place(self, shop: FastShop, layout: np.ndarray) -> None:
+        """Where `choose` puts everyone at the end of the turn, instead of where the rules
+        say: an arrangement as in placing.py."""
+        layout = np.array(layout, np.int64)
+        if layout.shape != (SLOTS,):
+            raise ValueError("an arrangement has a number for each slot")
+        row = layout.ctypes.data_as(ctypes.POINTER(ctypes.c_int64))
+        checked(self._library.turn_place(self.pointer, shop.pointer, row))
 
     def options(self, shop: FastShop) -> list[tuple[int, int, int]]:
         """What each option of `think` is about: its kind (of KINDS in learned.py), and

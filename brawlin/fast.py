@@ -371,6 +371,19 @@ def _open(path: str | Path) -> ctypes.CDLL:
         exact, ctypes.POINTER(shop), size,
     )  # fmt: skip
     library.search_run.restype = count
+    line, ends = ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+    library.search_start.argtypes = (
+        search, mind, turn, shop, numbers, size, ctypes.POINTER(seed), size, ends,
+    )  # fmt: skip
+    library.line_shop.argtypes, library.line_shop.restype = (line,), shop
+    library.turn_place.argtypes = turn, shop, numbers
+    library.line_place.argtypes = line, numbers
+    library.line_finish.argtypes = search, mind, line, exact, ends
+    library.line_free.argtypes, library.line_free.restype = (line,), None
+    for function in (
+        library.search_start, library.turn_place, library.line_place, library.line_finish,
+    ):  # fmt: skip
+        function.restype = count
     library.shop_places.argtypes = (
         shop, ctypes.POINTER(shop), size, numbers, size, seed, seed, exact,
     )  # fmt: skip
