@@ -284,6 +284,7 @@ class PlayTest(unittest.TestCase):
                 ),
             ):  # fmt: skip
                 self.assertEqual(__main__.main(), 0)
+            self.assertEqual(lobby.call_args.args[1:], (NAME, "Kairobit"))
             options = bot.call_args.kwargs
             self.assertEqual((options["pace"], options["people"]), (pace, True))
 

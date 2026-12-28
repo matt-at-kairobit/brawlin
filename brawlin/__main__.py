@@ -53,7 +53,9 @@ def main() -> int:
         "--group", metavar="NAME",
         help="join the private game that someone hosts under this name, not Practice",
     )  # fmt: skip
-    play.add_argument("--name", default="Bot", help="for --group: shown in its lobby")
+    play.add_argument(
+        "--name", default="Kairobit", help="for --group: shown in its lobby"
+    )
     play.add_argument("--label", default="", help="a name for this version in stats")
     play.add_argument("--player", default="data/player.pt", help="for --strategy player")
     play.add_argument("--placer", help="for it too: places its characters, not the rules")

@@ -105,8 +105,9 @@ reads the group's id and name from them), and whether the server checks
 `python -m brawlin play --group NAME` joins the group that a person made under that
 name ([`group.py`](../brawlin/group.py)), waits up to ten minutes for the host to press
 Play, plays one game and leaves the group, also after an error or Ctrl+C. `--name` is
-what the lobby shows (default `Bot`). It does what the guest's steps in the table say
-and nothing of the host's: it cannot make a group or start a game.
+what the lobby shows (default `Kairobit`); the game itself shows the account's own name.
+It does what the guest's steps in the table say and nothing of the host's: it cannot make
+a group or start a game.
 
 - **Each game needs a new group.** A guest notices a game because the address in the
   group changes, and this server gives every game the same address. The bot warns when
