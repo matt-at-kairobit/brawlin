@@ -105,6 +105,10 @@ def main() -> int:
     pupil.add_argument("--placer", help=places)
     finishes = "a small network that finishes the turns in a search, as `finisher` makes"
     pupil.add_argument("--finisher", help=finishes)
+    pupil.add_argument(
+        "--themes", type=float, default=0.0, metavar="SHARE",
+        help="of the games, in which some players get another board on the way: 0.3",
+    )  # fmt: skip
     short = commands.add_parser("finisher", help="copy a player into a small network")
     short.add_argument("--hours", type=float, default=0.5)
     short.add_argument("--player", default="data/player.pt")
@@ -423,7 +427,7 @@ def _player(args: argparse.Namespace) -> int:
             args.stage, args.cards, args.out, args.hours, args.workers, args.device,
             [name for name in args.actors.split(",") if name], args.start,
             batch=args.batch, check_games=args.check_games, champion=args.champion,
-            placer=args.placer, finisher=args.finisher,
+            placer=args.placer, finisher=args.finisher, themes=args.themes,
             **_search(args),
         ):  # fmt: skip
             print(", ".join(f"{k} {_short(v)}" for k, v in now.items()), flush=True)

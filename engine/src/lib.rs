@@ -511,6 +511,26 @@ pub unsafe extern "C" fn game_shop(
         .map_or(std::ptr::null(), |seat| &seat.shop)
 }
 
+/// A copy of this shop for a player of a game, in place of the old one. The luck stays that
+/// of the game.
+///
+/// # Safety
+/// `game` must come from `game_new` or `game_copy`, and `shop` from `shop_new` or `shop_load`.
+#[no_mangle]
+pub unsafe extern "C" fn game_put(
+    game: *mut Game<'static>,
+    seat: usize,
+    shop: *const Shop<'static>,
+) -> i64 {
+    let (game, mut new) = (&mut *game, (*shop).clone());
+    guarded(|| {
+        let seat = &mut game.seats[seat];
+        std::mem::swap(&mut new.luck, &mut seat.shop.luck);
+        seat.shop = new;
+        0
+    })
+}
+
 /// # Safety
 /// `game` must come from `game_new` or `game_copy`.
 #[no_mangle]

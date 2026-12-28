@@ -112,6 +112,7 @@ It chose the same as before the repair in 92% of the decisions.
 | `searcher ahead of trained` | Improving: places better in the same games, and the margin |
 | `player ahead of trained` | The same without a search, also from quick games: this has to go up |
 | `searcher ahead of player` | Improving: what there is to learn from the search. Below 0, it harms |
+| `places with themes` | Improving with [themes](#games-with-themes): the average place of who got such a board |
 | `... ahead of champion` | The same two against the [champion](#the-champion), if there is one. Those against `trained` are then gone |
 | `waiting for games` | The share of the time that the learning had nothing to do |
 
@@ -132,6 +133,59 @@ the player also learns against someone better. It can be added or changed when a
 starts at 0: a copy of the player is level with it. `trained` still finishes the turns in a search,
 unless there is [a finisher](#who-finishes-the-turns).
 Each process that plays keeps one more network on its GPU.
+
+## Games with themes
+
+Some cards are worth little until there are several that go together, and then the player may never
+find out. Measured with the player of 28 December (`player-placed.pt`), by putting
+other characters on its boards from round 10 on, against the others of that round:
+
+| On the board instead | Wins minus losses | What the network said |
+|---|---|---|
+| Nothing changed | -0.13 ± 0.05 | |
+| Angry, Tweedle Dee, Greedy, Fanny, two Dubly and Amy | -0.91 ± 0.02 | much worse |
+| The same with Lordy for Amy | **+0.04 ± 0.08** | just as bad as with Amy |
+| The same with an upgraded Lordy | **+0.51 ± 0.07** | nearly as bad |
+
+None of these 96 boards had a Lordy. With only two or three Dwarves a board gets no better, and the
+network thinks less of it with each one, so its own search teaches it to leave them alone.
+
+That is one fight. The player then went on with such a board to the end of 113 other games:
+
+| On the board instead | Places gained | What the network said |
+|---|---|---|
+| The Dwarves with Amy | -1.37 ± 0.13 | -0.43 |
+| The same with Lordy for Amy | -0.56 ± 0.13 | -0.44 |
+| The same with an upgraded Lordy | -0.05 ± 0.14 | -0.40 |
+
+So Lordy is worth 0.8 places and the network does not see it. But the board as a whole does not beat
+what the player had, at least as it plays now: it has never learned to go on with Dwarves. Single
+upgraded cards that win more fights than the network thinks (Echowood, Shoulder Faeries, Copycat,
+Medusa) gained nothing that could be measured by the end either (138 games, each ± 0.12), while
+Good Boy, which it likes, gained 0.51 ± 0.14. Whether more is to be had from them has to show in
+the training.
+
+    python -m brawlin player improve --themes 0.3 ...
+
+In this share of the games, two seats of the player get another board on the way
+([themes.py](../brawlin/themes.py)), at the start of one of the rounds 5 to 12:
+
+- From one character to all are replaced by those of a theme, in half of the cases the weakest first.
+  So there are finished boards and the way there.
+- It is about as much as before: upgraded for upgraded, nothing above the player's level, and with
+  what the one before had gained, up to 1 for each round.
+- A card that the theme is about, like Lordy, is in the shop in 4 of 10 cases. So a search can find
+  what it does.
+- Decisions before that do not learn how the game ended, as nobody could have known. All later ones do.
+
+The themes are Dwarves with Lordy; Echowood with Good Boy and Friendly Spirit; "scam", which gets
+around attack and health (Medusa, Cupid, Rotten Appletree, Doombreath, The Great Pumpkin); Treants;
+Shoulder Faeries with something strong of Good and of Evil; Royals, Mages, Monsters and Animals; and
+single cards that were misjudged. `weight` in the file says how often each comes.
+
+`places with themes` in the progress is where those who got a board ended on average, for each theme,
+and how many there were. It should go down for the good ones as the player learns to use them. These
+games do not count for who is ahead of whom.
 
 ## Who finishes the turns
 

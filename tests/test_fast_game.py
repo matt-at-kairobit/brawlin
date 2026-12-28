@@ -4,7 +4,7 @@ import unittest
 from brawlin import catalog
 from brawlin.fast import LIBRARY, Engine
 from brawlin.fast_game import FastFought, FastGame, SameLuckGame
-from brawlin.fast_shop import moves, shown, state
+from brawlin.fast_shop import FastShop, moves, shown, state
 from brawlin.fight import Cards
 from brawlin.game import MAX_ROUNDS
 from brawlin.moves import moves_in
@@ -189,6 +189,28 @@ class FastGameTest(unittest.TestCase):
         self.assertNotEqual(ends[0], ends[2])
         after = game.table(), [game.shop(n).state() for n in range(8)]
         self.assertEqual(after, before)
+
+    def test_a_player_can_get_another_shop(self):
+        def end(game):
+            while not game.over:
+                game.apply(game.waiting[0], 0)
+            return game.table(), [game.shop(n).state() for n in range(8)]
+
+        games = [FastGame(self.engine, 5) for _ in range(3)]
+        for game in games:
+            for _ in range(20):  # some rounds
+                game.apply(game.waiting[0], 0)
+        same, other, plain = games
+        same.put(3, FastShop(self.engine, numbers=same.shop(3).state(), seed=9))
+        self.assertEqual(end(same), end(plain))  # also the luck is the same
+        numbers = other.shop(3).state()
+        numbers[2] += 5  # gold
+        others = [other.shop(n).state() for n in range(8) if n != 3]
+        other.put(3, FastShop(self.engine, numbers=numbers))
+        self.assertEqual(other.shop(3).state(), numbers)
+        self.assertEqual([other.shop(n).state() for n in range(8) if n != 3], others)
+        with self.assertRaisesRegex(RuntimeError, "failed"):
+            other.put(8, FastShop(self.engine, numbers=numbers))
 
     def test_mistakes_are_refused(self):
         game = FastGame(self.engine, 1)

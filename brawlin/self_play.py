@@ -41,6 +41,7 @@ from .learned import KINDS, TRAINED, Model, shipped
 from .placing import plain
 from .placing import seen as board_seen
 from .protocol import Zone
+from .themes import Gifts, plan, themed
 from .tokens import PLAYER, Tokens, about, cards_at, tokens
 from .value_games import LOOSE, Positions
 
@@ -132,6 +133,8 @@ class Match:
     standing: tuple[int, ...] = ()  # seats, best first; empty if the engine gave up
     looked: dict[str, int] = field(default_factory=dict)  # decisions searched, by side
     changed: dict[str, int] = field(default_factory=dict)
+    gifts: Gifts | None = None  # boards that players get on the way (themes.py)
+    given: dict[int, str] = field(default_factory=dict)  # those that they got, by seat
 
     @property
     def places(self) -> np.ndarray:
@@ -273,6 +276,7 @@ class _Going:
     luck: list[random.Random]
     players: dict[int, Generator] = field(default_factory=dict)  # by seat, this round
     kept: list[tuple] = field(default_factory=list)
+    before: int = 0  # how many of them were kept before someone got a gift
 
 
 def _round(
@@ -452,6 +456,8 @@ def _go_on(
     mine = []
     while True:
         if not players:
+            if going.match.gifts:
+                _give(going)
             for seat in game.waiting:
                 players[seat] = _round(going, seat, record, loose, watch, heard)
         if not players:
@@ -468,6 +474,20 @@ def _go_on(
             break
     for seat, kind, what in mine:
         asked.setdefault(kind, []).append(((id(going), seat), what))
+
+
+def _give(going: _Going) -> None:
+    match, game = going.match, going.game
+    if match.given or game.table().round != match.gifts.round:
+        return
+    for seat in game.waiting:
+        if name := match.gifts.themes.get(seat):
+            rng = random.Random(f"{match.seed} {seat} {name}")
+            if numbers := themed(game.shop(seat).state(), _mind.engine, name, rng):
+                game.put(seat, FastShop(_mind.engine, numbers=numbers))
+                match.given[seat] = name
+    if match.given:
+        going.before = len(going.kept)
 
 
 def _answers(asked: dict[str, list]) -> dict:
@@ -496,6 +516,7 @@ def _kept(going: _Going) -> Decisions:
     found = Decisions.of(seen, rows, chances)
     positions = found.positions
     places = going.match.places[list(seats)]
+    places[: going.before] = 0  # nobody could know what would come
     games = np.full(len(seats), going.match.seed)
     positions = Positions(
         positions.player, positions.things, positions.counts, places, games,
@@ -509,7 +530,8 @@ def _kept(going: _Going) -> Decisions:
 
 def few(positions: Positions, each: int, seed: int) -> np.ndarray:
     """Marks so many positions of each player in each game, by chance. All others say the
-    same about how it ended, and a network that hears that often knows it by heart."""
+    same about how it ended, and a network that hears that often knows it by heart. Those
+    that do not know how it ended are never marked."""
     order = np.random.default_rng(seed).permutation(len(positions))
     # A place tells who it was.
     players = positions.games * (SEATS + 1) + positions.places
@@ -518,7 +540,7 @@ def few(positions: Positions, each: int, seed: int) -> np.ndarray:
     starts = np.cumsum(counts) - counts
     marked = np.zeros(len(positions), bool)
     marked[order[np.arange(len(order)) - np.repeat(starts, counts) < each]] = True
-    return marked
+    return marked & (positions.places > 0)
 
 
 def copying(seeds: Sequence[int], keep: float) -> tuple[Decisions | None, list[Match]]:
@@ -527,18 +549,27 @@ def copying(seeds: Sequence[int], keep: float) -> tuple[Decisions | None, list[M
     return play(matches, Record("trained", keep), LOOSE), matches
 
 
-def _matches(seeds: Sequence[int], cast: Sequence[str]) -> list[Match]:
-    return [
+def _matches(
+    seeds: Sequence[int], cast: Sequence[str], gifts_for: str | None = None
+) -> list[Match]:
+    """With `gifts_for`, some of these players get themed boards on the way."""
+    matches = [
         Match(seed, random.Random(seed).sample(list(cast), len(cast))) for seed in seeds
     ]
+    for match in matches if gifts_for else ():
+        seats = [n for n, side in enumerate(match.sides) if side == gifts_for]
+        match.gifts = plan(match.seed, seats)
+    return matches
 
 
 def improving(
-    seeds: Sequence[int], cast: Sequence[str], each: int | None = None
+    seeds: Sequence[int], cast: Sequence[str], each: int | None = None,
+    themes: bool = False,
 ) -> tuple[Decisions | None, list[Match]]:
     """The player learns from its own search, against those of `cast` who do not. Only
-    `each` decisions of a searcher know how its game ended, or all."""
-    matches = _matches(seeds, cast)
+    `each` decisions of a searcher know how its game ended, or all. With `themes`, some
+    searchers get another board on the way."""
+    matches = _matches(seeds, cast, "searcher" if themes else None)
     found = play(matches, Record("searcher"), 0)
     if found and each is not None:
         found = found.ending(few(found.positions, each, seeds[0]))
@@ -546,10 +577,11 @@ def improving(
 
 
 def quick(
-    seeds: Sequence[int], cast: Sequence[str], each: int, loose: int = 0
+    seeds: Sequence[int], cast: Sequence[str], each: int, loose: int = 0,
+    themes: bool = False,
 ) -> tuple[Decisions | None, list[Match]]:
     """Games without a search, for how they end: `each` decisions of a player."""
-    matches = _matches(seeds, cast)
+    matches = _matches(seeds, cast, "player" if themes else None)
     found = play(matches, Record("player"), loose)
     if found:
         found = found.take(np.flatnonzero(few(found.positions, each, seeds[0])))

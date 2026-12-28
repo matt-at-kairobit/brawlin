@@ -340,6 +340,7 @@ def _open(path: str | Path) -> ctypes.CDLL:
         maker.restype = ctypes.c_void_p
     library.game_free.argtypes, library.game_free.restype = (game,), None
     library.game_apply.argtypes = game, size, size
+    library.game_put.argtypes, library.game_put.restype = (game, size, shop), count
     library.game_state.argtypes = library.game_replay.argtypes = game, numbers, size
     for function in (library.game_apply, library.game_state, library.game_replay):
         function.restype = count

@@ -72,10 +72,13 @@ def copying(seeds: Sequence[int], keep: float):
     return self_play.copying(seeds, keep)
 
 
-def improving(seeds: Sequence[int], cast: Sequence[str], each: int | None = EACH):
+def improving(
+    seeds: Sequence[int], cast: Sequence[str], each: int | None = EACH,
+    themes: bool = False,
+):  # fmt: skip
     """With the newest player."""
     _renew()
-    return self_play.improving(seeds, cast, each)
+    return self_play.improving(seeds, cast, each, themes)
 
 
 def against(cast: Sequence[str], champion: bool) -> tuple[str, ...]:
@@ -86,13 +89,14 @@ def against(cast: Sequence[str], champion: bool) -> tuple[str, ...]:
 
 
 def quick(
-    seeds: Sequence[int], loose: int, repair: bool, cast: Sequence[str] = QUICK_CAST
-):
+    seeds: Sequence[int], loose: int, repair: bool, cast: Sequence[str] = QUICK_CAST,
+    themes: bool = False,
+):  # fmt: skip
     """To mend how it judges, it goes on playing as it did at the start."""
     if not repair:
         _renew()
     each = EACH_REPAIR if repair else EACH
-    return self_play.quick(seeds, cast, each, loose)
+    return self_play.quick(seeds, cast, each, loose, themes)
 
 
 def _renew() -> None:
@@ -110,10 +114,12 @@ class Players:
         self, stage: str, cards, path, workers: int, devices: Sequence[str], first: int,
         tries: int = TRIES, beta: float = BETA, champion: str | Path | None = None,
         placer: str | Path | None = None, finisher: str | Path | None = None,
+        themes: float = 0.0,
     ):  # fmt: skip
         for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
             os.environ.setdefault(name, "1")
         self.stage, self.workers, self.next = stage, workers, first
+        self.themes = themes
         networks = {} if stage == "copy" else {"player": path}
         if champion:
             networks["champion"] = champion
@@ -136,6 +142,7 @@ class Players:
         self.sent, self.waited, self.failed = 0, 0.0, 0
         # Since the last report:
         self.matches: list[Match] = []
+        self.themed: list[Match] = []  # in which someone may have got another board
         self.held: list[Decisions] = []  # never learned from
 
     def __enter__(self) -> "Players":
@@ -160,22 +167,28 @@ class Players:
         turn = self.sent % (1 + QUICK) if self.stage == "improve" else 1 + self.sent % 2
         return "searched" if turn == 0 else "loose" if turn % 2 else "quick"
 
+    def _with_themes(self) -> bool:
+        """For whole turns of all kinds, spread evenly."""
+        turn = self.sent // (1 + QUICK)
+        return int((turn + 1) * self.themes) > int(turn * self.themes)
+
     def _send(self) -> None:
         """To where there is least to do, as a game with a search takes much longer."""
         busy = Counter(at for at, _ in self.jobs.values())
         at = min(range(len(self.pools)), key=lambda n: busy[n] / self.sizes[n])
-        kind, pool = self._kind(), self.pools[at]
+        kind, pool, themes = self._kind(), self.pools[at], self._with_themes()
         seeds = range(self.next, self.next + GAMES)
         self.next += GAMES
         self.sent += 1
         if kind == "copied":
             job = pool.submit(copying, seeds, KEEP)
         elif kind == "searched":
-            job = pool.submit(improving, seeds, against(CAST, self.champion))
+            cast = against(CAST, self.champion)
+            job = pool.submit(improving, seeds, cast, EACH, themes)
         else:
             loose = LOOSE * (kind == "loose")
             cast = against(QUICK_CAST, self.champion)
-            job = pool.submit(quick, seeds, loose, self.stage == "repair", cast)
+            job = pool.submit(quick, seeds, loose, self.stage == "repair", cast, themes)
         self.jobs[job] = at, kind
 
     def _back(self) -> tuple[Decisions | None, list[Match], str]:
@@ -209,8 +222,10 @@ class Players:
             while sum(map(len, waiting)) < 2 * pool:
                 found, matches, kind = self._back()
                 self.failed += sum(not match.standing for match in matches)
-                if kind != "loose":  # which says less about who is better
-                    self.matches += matches
+                # Luck, or a gift, says less about who is better.
+                self.themed += [match for match in matches if match.gifts]
+                if kind != "loose":
+                    self.matches += [match for match in matches if not match.gifts]
                 if found is None:
                     empty += 1
                     if empty > 20 + arrived.total():
@@ -296,6 +311,7 @@ def train(
     champion: str | Path | None = None,
     placer: str | Path | None = None,
     finisher: str | Path | None = None,
+    themes: float = 0.0,
 ) -> Iterator[dict]:
     """Learn until this stage has taken so long in all, and go on from the file if there
     is one. A new player starts with the value network of `start`, if given. The games
@@ -303,7 +319,8 @@ def train(
     in `tries` worlds, and `beta` is how much a better value counts. Both may change when
     it goes on, and so may the `champion`: the file of another player, who takes two
     seats in every game instead of the trained one. `placer` is the file of a network
-    that says where the characters of both stand, instead of the rules."""
+    that says where the characters of both stand, instead of the rules. In a share of
+    `themes` of the games, some players get a board of themes.py on the way."""
     self_play.check_search(tries, beta)
     if stage not in STAGES:
         raise ValueError(f"the stages are {', '.join(STAGES)}")
@@ -314,6 +331,10 @@ def train(
         raise ValueError("a player that copies plays no games of its own")
     if finisher and stage != "improve":
         raise ValueError("only the search of improving finishes turns")
+    if not 0 <= themes <= 1:
+        raise ValueError("the share of games with themes is from 0 to 1")
+    if themes and stage != "improve":
+        raise ValueError("only improving has games with themes")
     for file in (placer, finisher):
         if file and not Path(file).exists():
             raise ValueError(f"there is no {file}")
@@ -339,7 +360,7 @@ def train(
     next, actors = first + about["games"], actors or [device]
     players = Players(
         stage, cards, path, workers, actors, next, tries, beta, champion, placer,
-        finisher,
+        finisher, themes,
     )  # fmt: skip
     with players as games:
         check = games.for_checks(check_games) if stage == "copy" else None
@@ -379,13 +400,14 @@ def train(
             else:
                 if games.held:
                     now |= _new(player, Decisions.joined(games.held), stage)
-                now |= _played(games.matches)
+                now |= _played(games.matches) | _given(games.themed)
             yield now
             # The time that checking takes does not count.
             moment = time.monotonic()
             before, already = moment, about["seconds"]
             losses, began = [], moment
             games.waited, games.matches, games.held = 0.0, [], []
+            games.themed = []
 
 
 def _checked(player: Player, check: Decisions) -> dict:
@@ -408,6 +430,18 @@ def _new(player: Player, held: Decisions, stage: str) -> dict:
     if stage == "repair":  # it should still play as it did
         now["agrees"] = round(agrees(player, held), 3)
     return now
+
+
+def _given(matches: Sequence[Match]) -> dict:
+    """In which place they ended on average who got a board, for each theme."""
+    places: dict[str, list[int]] = {}
+    for match in matches:
+        for seat, name in match.given.items() if match.standing else ():
+            places.setdefault(name, []).append(int(match.places[seat]))
+    if not places:
+        return {}
+    found = (f"{name} {np.mean(places[name]):.1f}" for name in sorted(places))
+    return {"places with themes": f"{' '.join(found)} ({sum(map(len, places.values()))})"}
 
 
 def _played(matches: Sequence[Match]) -> dict:

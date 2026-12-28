@@ -88,6 +88,10 @@ class FastGame:
     def apply(self, seat: int, move: int) -> None:
         checked(self._library.game_apply(self.pointer, seat, move))
 
+    def put(self, seat: int, shop: FastShop) -> None:
+        """This player goes on with a copy of another shop, and with the same luck."""
+        checked(self._library.game_put(self.pointer, seat, shop.pointer))
+
     def replay(self, moves: Sequence[int]) -> int:
         """Moves one after the other, each for the first player who has to move. The same
         seed, heroes and moves give the same game. Returns how many were used."""

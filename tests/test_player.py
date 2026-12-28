@@ -19,7 +19,8 @@ try:
     from brawlin.fast_player import Turn
     from brawlin.learned import KINDS, TRAINED, favourite, shipped
     from brawlin.placing import standing, units
-    from brawlin.self_play import Decisions, Match, Record
+    from brawlin.self_play import Decisions, Match, Record, few
+    from brawlin.themes import Gifts
     from brawlin.tokens import AT, about, tokens
     from brawlin.tokens import KINDS as THINGS
 
@@ -305,6 +306,31 @@ class SelfPlayTest(unittest.TestCase):
         other, _ = self_play.quick([3, 4], cast, each=2, loose=500)
         self.assertFalse(np.array_equal(found.options, other.options))
 
+    def test_some_players_get_a_board_on_the_way(self):
+        gifts = Gifts(7, {1: "royals", 4: "dwarves"})
+        with mock.patch.object(self_play, "plan", return_value=gifts) as asked:
+            (match,) = self_play._matches([3], ["trained"] * 8, "trained")
+        asked.assert_called_once_with(3, list(range(8)))
+        found = self_play.play([match], Record("trained"))
+        self.assertEqual(match.given, gifts.themes)
+        rounds, places = found.positions.rounds, found.positions.places
+        self.assertFalse(places[rounds < 7].any())  # they could not know
+        self.assertTrue((places[rounds >= 7] > 0).all())
+        chosen = few(found.positions, 2, 1)
+        self.assertEqual(self.seats(found.take(np.flatnonzero(chosen))), [2] * 8)
+        self.assertTrue((rounds[chosen] >= 7).all())
+
+    def test_games_without_gifts_stay_as_they_were(self):
+        cast = ["player"] * 6 + ["trained"] * 2
+        found, matches = self_play.quick([3], cast, each=2)
+        self.assertFalse(matches[0].gifts or matches[0].given)
+        later = Gifts(99, {0: "dwarves"})  # the game is over by then
+        with mock.patch.object(self_play, "plan", return_value=later):
+            again, (match,) = self_play.quick([3], cast, each=2, themes=True)
+        self.assertFalse(match.given)
+        self.assertTrue(np.array_equal(found.options, again.options))
+        self.assertTrue(np.array_equal(found.positions.places, again.positions.places))
+
     def seats(self, found):
         """How many decisions there are of each player in each game."""
         ends = zip(found.positions.games, found.positions.places, strict=True)
@@ -458,6 +484,28 @@ class PlayerTest(unittest.TestCase):
         self.assertEqual(kinds("improve"), {"searched": 2, "quick": 4, "loose": 4})
         self.assertEqual(kinds("repair"), {"quick": 5, "loose": 5})
 
+    def test_a_share_of_the_games_has_themes(self):
+        games = player_training.Players("improve", CARDS, None, 1, ["cpu"], 0)
+        self.addCleanup(games.__exit__)
+        for share in (0.0, 0.3, 1.0):
+            games.themes = share
+            found = Counter()
+            for games.sent in range(100):
+                found[games._kind()] += games._with_themes()
+            wanted = {"searched": 20, "quick": 40, "loose": 40}
+            self.assertEqual(found, Counter({k: round(share * n) for k, n in wanted.items()}))
+
+    def test_what_is_told_about_themes(self):
+        sides = ["player"] * 8
+        matches = [
+            Match(1, sides, tuple(range(8)), given={0: "scam", 3: "dwarves"}),
+            Match(2, sides, tuple(range(8)), given={1: "scam"}),
+            Match(3, sides, given={1: "scam"}),  # not finished
+        ]
+        told = player_training._given(matches)
+        self.assertEqual(told, {"places with themes": "dwarves 4.0 scam 1.5 (3)"})
+        self.assertEqual(player_training._given([]), {})
+
     def test_the_champion_takes_the_seats_of_the_trained_one(self):
         for cast in (player_training.CAST, player_training.QUICK_CAST):
             self.assertEqual(player_training.against(cast, False), cast)
@@ -508,6 +556,15 @@ class PlayerTest(unittest.TestCase):
             self.assertEqual(taken, [improved[-1]["steps"], more[-1]["steps"]])
             for line in (improved[-1], more[-1]):
                 self.assertIn("surprise, new games", line)
+            with self.assertRaisesRegex(ValueError, "only improving"):
+                train("repair", 1, themes=0.3)
+            with self.assertRaisesRegex(ValueError, "from 0 to 1"):
+                train("improve", 1, themes=30)
+            with mock.patch.object(player_training, "GAMES", 2):
+                seconds = kept().about["seconds"] + 4
+                with_themes = train("improve", seconds, tries=2, themes=1.0)
+            self.assertTrue(any("places with themes" in line for line in with_themes))
+            self.assertFalse(any("player ahead of trained" in line for line in with_themes))
             with self.assertRaisesRegex(ValueError, "at least one world"):
                 train("improve", 1, tries=0)
             champion = Path(folder) / "champion.pt"
