@@ -4,6 +4,7 @@ import contextlib
 import logging
 import random
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from time import perf_counter, sleep
 
 from . import protocol
@@ -272,7 +273,9 @@ class TrainedBot(ShopBot):
 
     def _pick(self, moves: list[Move]) -> Move:
         if self.state.phase is not Phase.SHOP:
-            return self.rng.choice(moves)  # a hero: it was always dealt one so far
+            # A hero, by chance. Who skips gets Iggy, the hero of the tutorial.
+            heroes = [move for move in moves if move.kind == "pick"]
+            return self.rng.choice(heroes or moves)
         return super()._pick(moves)
 
 
@@ -313,6 +316,38 @@ class AheadBot(TrainedBot):
         return move
 
 
+class LargeBot(TrainedBot):
+    """The large network, and another one that places the characters. Needs torch."""
+
+    strategy = "player"
+    code = "large.py", "learned.py", "trained.npz", "tokens.py", "shop.py", "shop_cards.py"
+    files = code
+    brain = None
+    networks: tuple = ()  # the catalog, and the files of both
+
+    @classmethod
+    def using(cls, catalog, player, placer=None) -> type["LargeBot"]:
+        """The bot with these networks, which `prepare` reads."""
+        files = *cls.code, *(str(Path(f).resolve()) for f in (player, placer) if f)
+        networks = {"networks": (catalog, player, placer), "files": files}
+        return type(cls.__name__, (cls,), networks)
+
+    @classmethod
+    def prepare(cls) -> None:
+        from .large import Brain
+
+        super().prepare()
+        cls.brain = Brain(*cls.networks)
+
+    def _policy(self) -> ShopPolicy:
+        from .large import LargePolicy
+
+        if not self.brain:
+            self.prepare()
+        return LargePolicy(self.catalog, self.rng, self.brain)
+
+
 BOTS = {
-    bot.strategy: bot for bot in (ShopBot, RoyalsBot, TrainedBot, AheadBot, RandomBot)
+    bot.strategy: bot
+    for bot in (ShopBot, RoyalsBot, TrainedBot, AheadBot, LargeBot, RandomBot)
 }

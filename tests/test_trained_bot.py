@@ -16,7 +16,7 @@ from brawlin import __main__, catalog, harness, journal, learned, login
 from brawlin.bot import BOTS, TrainedBot
 from brawlin.client import GameClient
 from brawlin.learned import LearnedPolicy, Model, shipped
-from brawlin.moves import legal_moves
+from brawlin.moves import Move, legal_moves
 from brawlin.session import load
 from brawlin.state import GameState, Phase
 from tests.fake_game import CATALOG, FakeGame
@@ -61,9 +61,10 @@ class TrainedBotTest(unittest.TestCase):
         self.assertIn("training games", policy.model.about)
 
     def test_it_knows_how_many_moves_it_has_left(self):
-        for bot in (kind(mock.Mock(), CATALOG) for kind in BOTS.values()):
-            if bot.strategy == "random":
+        for name, kind in BOTS.items():
+            if name in ("random", "player"):  # test_large.py has the player
                 continue
+            bot = kind(mock.Mock(), CATALOG)
             bot.state.phase, bot.state.round, bot._moves_this_turn = Phase.SHOP, 3, 26
             seen = []
             with mock.patch.object(
@@ -71,6 +72,14 @@ class TrainedBotTest(unittest.TestCase):
             ):
                 TrainedBot._pick(bot, []) if bot.strategy == "ahead" else bot._pick([])
             self.assertEqual(seen, [55 - 26], bot.strategy)
+
+    def test_it_never_skips_the_choice_of_a_hero(self):
+        """The server then gives Iggy, the hero of the tutorial."""
+        for kind in (TrainedBot, BOTS["ahead"]):
+            bot = kind(mock.Mock(poll=lambda _: []), CATALOG)
+            moves = [Move("pick", ()), Move("skip", ())]
+            kinds = {bot._pick(moves).kind for _ in range(20)}
+            self.assertEqual(kinds, {"pick"}, bot.strategy)
 
     def test_its_version_follows_its_network(self):
         self.assertEqual(BOTS["trained"].files, ("learned.py", "trained.npz"))

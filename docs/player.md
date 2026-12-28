@@ -10,7 +10,7 @@ player, and so on.
     python -m brawlin duel player trained --device cuda:0
 
 It needs numpy, torch, the [compiled engine](fast-engine.md) and `data/cards.json`, and starts from
-the value network in `data/value.pt`. It plays its own games, offline. No bot uses it yet.
+the value network in `data/value.pt`. It learns from its own games, offline.
 
 ## The network
 
@@ -243,6 +243,22 @@ It plays games and tells what the winners' boards have in common at the end: cha
 treasures, the largest tribe. It shows some in full (`--show`), with `*` for upgraded characters.
 `--player data/player-copy.pt` looks at another file, `--against trained` gives four of the seats
 to someone else, and then the wins are counted too.
+
+## In a real game
+
+    python -m brawlin practice player --player data/player.pt --placer data/placer.pt --games 200
+    python -m brawlin play --strategy player --player data/player.pt --placer data/placer.pt
+
+The first command [needs no server](practice.md). The second plays Practice games on it, by the same
+rules as the other bots ([win-rate.md](win-rate.md)). It chooses without a search, and the hero by
+chance.
+
+[`large.py`](../brawlin/large.py) turns what the server shows into a shop of the engine. Some things
+that the network sees are never shown. The bot remembers the spells and purchases of the round, and
+reads from the first shop what fights gave to new characters. In a game in the
+engine with the networks of `player-placed` it then chose the same as with everything known in 94% of
+686 decisions (a small test network: 98% of 1,630 in two games). If the engine cannot show
+a shop, the trained player decides, and a warning is logged.
 
 ## First try
 

@@ -309,7 +309,8 @@ class RoyalsBotTest(unittest.TestCase):
                 self.assertTrue(game.finished)
 
     def test_can_be_chosen(self):
-        self.assertEqual(set(BOTS), {"shop", "royals", "trained", "ahead", "random"})
+        names = {"shop", "royals", "trained", "ahead", "player", "random"}
+        self.assertEqual(set(BOTS), names)
         self.assertEqual(BOTS["royals"].files, ("royals.py",))
 
 

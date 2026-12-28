@@ -39,6 +39,8 @@ def main() -> int:
         metavar="N", help=f"how many, one after another (at most {harness.MOST_GAMES})",
     )  # fmt: skip
     play.add_argument("--label", default="", help="a name for this version in stats")
+    play.add_argument("--player", default="data/player.pt", help="for --strategy player")
+    play.add_argument("--placer", help="for it too: places its characters, not the rules")
     results = commands.add_parser("stats", help="compare versions by their game logs")
     results.add_argument("--cards", default="data/cards.json")
     results.add_argument("--logs", default="logs")
@@ -154,6 +156,25 @@ def main() -> int:
     look.add_argument("--placer", help=f"for the player: {places}")
     look.add_argument("--champion-placer", help="the same for the champion")
     look.add_argument("--finisher", help=finishes)
+    solo = commands.add_parser(
+        "practice", help="play against recorded boards of Practice bots, offline"
+    )
+    solo.add_argument("side", nargs="?", default="player", help=sides)
+    solo.add_argument("--games", type=int, default=400)
+    solo.add_argument("--first", type=int, default=0, help="for games not played before")
+    solo.add_argument("--tries", type=int, help="worlds for each option of a searcher")
+    solo.add_argument("--beta", type=float, help="how much its values count")
+    solo.add_argument("--device", default="cpu", help="cuda:0 for the first GPU")
+    solo.add_argument("--workers", type=int, default=league.WORKERS)
+    solo.add_argument("--cards", default="data/cards.json")
+    solo.add_argument("--network", default="data/value.pt")
+    solo.add_argument("--player", default="data/player.pt")
+    solo.add_argument("--champion", default="data/champion.pt", help=frozen)
+    solo.add_argument("--placer", help=f"for the player: {places}")
+    solo.add_argument("--champion-placer", help="the same for the champion")
+    solo.add_argument("--finisher", help=finishes)
+    solo.add_argument("--learn-from", metavar="FOLDER", help="recordings: only read the "
+                      "bots' boards from them and from logs/, and save those")  # fmt: skip
     sign_in = commands.add_parser("login", help="sign the bot's account in, once")
     for command in (play, sign_in):
         command.add_argument("--account", default=ACCOUNT, help="login token file")
@@ -191,6 +212,8 @@ def main() -> int:
         return _boards(args)
     if args.command == "duel":
         return _duel(args)
+    if args.command == "practice":
+        return _practice(args)
 
     known = catalog.load(args.cards) if Path(args.cards).exists() else {}
     if not known:
@@ -233,9 +256,11 @@ def _play(args: argparse.Namespace) -> int:
         return 1
     cards = catalog.load(args.cards)
     bot = BOTS[args.strategy]
+    if args.strategy == "player":
+        bot = bot.using(cards, args.player, args.placer)
     try:
         bot.prepare()  # before a game waits for us
-    except (ImportError, OSError) as error:
+    except (ImportError, OSError, NotBuilt, ValueError) as error:
         print(f"The {bot.strategy} bot cannot play: {error}", file=sys.stderr)
         return 1
     # Taken now: the code may be edited while a long run is playing.
@@ -450,6 +475,28 @@ def _duel(args: argparse.Namespace) -> int:
             line = ", ".join(f"{name} {_short(value)}" for name, value in now.items())
             print(f"{args.one} against {args.other}: {line}", flush=True)
     except (ImportError, FileNotFoundError, ValueError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _practice(args: argparse.Namespace) -> int:
+    try:
+        from . import practice
+
+        if args.learn_from:
+            files = [*Path(args.learn_from).glob("record_*.txt"), *Path("logs").glob("*.jsonl")]
+            found = practice.learned(sorted(files), catalog.load(args.cards))
+            practice.save(found)
+            print(f"{len(found['boards'][0])} games, saved in {practice.BOARDS}")
+            return 0
+        score = practice.measure(
+            args.side, args.games, args.cards, _networks(args), args.device,
+            args.workers, args.first, **_search(args),
+        )  # fmt: skip
+        for line in score.lines():
+            print(line)
+    except (ImportError, OSError, NotBuilt, ValueError, RuntimeError) as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 1
     return 0

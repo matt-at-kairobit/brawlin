@@ -408,15 +408,16 @@ def play(
     ended: Callable[[Match, FastGame], None] | None = None,
     watch: Callable[[Match, int, FastShop], None] | None = None,
     heard: Callable[[Turn, FastShop, Sequence[float]], None] | None = None,
+    deal: Callable[[Match], FastGame] | None = None,
 ) -> Decisions | None:
     """Plays them all to the end, and fills them in. Returns the decisions to learn from.
     `loose` choices of a thousand are left to chance, by how likely each option is.
     `ended` gets every game that is over, to look at, and `watch` every round and shop
     when someone ends the turn. `heard` gets every decision before it is played, with the
-    chances of its options."""
+    chances of its options. `deal` makes the game, if it is to be another kind."""
     active = [
         _Going(
-            match, FastGame(_mind.engine, match.seed),
+            match, deal(match) if deal else FastGame(_mind.engine, match.seed),
             [Turn(_finisher if one == "finisher" else _mind) for one in match.sides],
             [random.Random(f"{match.seed} {seat}") for seat in range(len(match.sides))],
         )

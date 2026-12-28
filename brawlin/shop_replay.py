@@ -287,7 +287,7 @@ def replay(
             for message in action.messages:  # as they were before any changes
                 if message.name == "CreateCard" and message["card"].zone == Zone.SHOP:
                     final.cards[message["card"].id] = message["card"]
-            _learn(run, shop_from(final, stock, ReplayShop))
+            learn(run, shop_from(final, stock, ReplayShop))
         if action.kind in ("start", "end turn") or final is None:
             continue
         always_right = shop is not None or n == 1
@@ -325,7 +325,7 @@ def replay(
         if problems:
             shop = None
             if action.kind == "roll":  # what fights gave may only show now
-                _learn(run, shop_from(final, stock, ReplayShop))
+                learn(run, shop_from(final, stock, ReplayShop))
         else:
             _adopt(shop, final)
         clean = clean and always_right and not problems
@@ -395,7 +395,7 @@ def _usual(gains: list[tuple[int, int]]) -> tuple[int, int]:
 STRANGE = ("Dubly", "Burn Beard", "Shoulder Faeries", "Puff Puff")
 
 
-def _learn(run: Run, shop: Shop) -> None:
+def learn(run: Run, shop: Shop) -> None:
     """Read from the first shop of a turn what earlier fights gave to new characters.
 
     A locked shop still has older cards, so what most of them have counts.

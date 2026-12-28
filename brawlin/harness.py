@@ -37,11 +37,11 @@ def version(files: Iterable[str] = (), folder: Path = Path(__file__).parent) -> 
 def fingerprint(files: Iterable[str], folder: Path = Path(__file__).parent) -> str:
     digest = hashlib.sha256()
     for name in files:
-        if name.endswith(".npz"):
+        if name.endswith((".npz", ".pt")):
             text = hashlib.sha256((folder / name).read_bytes()).hexdigest()
         else:
             text = (folder / name).read_text("utf-8")  # the same for any line endings
-        digest.update(f"{name}\0{text}\0".encode())
+        digest.update(f"{Path(name).name}\0{text}\0".encode())
     return digest.hexdigest()[:8]
 
 
