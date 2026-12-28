@@ -19,19 +19,20 @@ made in it: who began, who was hit, what was summoned. Before every attack both 
 must have the same characters in the same places with the same attack and health, and in
 the end the same winner and damage.
 
-| 1,541 recorded fights | |
+| 1,413 recorded fights | |
 |---|---|
-| Fights with only cards the engine knows | 1,213 |
-| of those, the same from beginning to end | 1,141 (94%) |
+| Fights with only cards the engine knows | 1,168 |
+| of those, the same from beginning to end | 1,088 (93%) |
 | Attacks before the first difference | 95% |
 
 Left to chance, 200 times per fight and with nothing taken from the recording but the
-boards, it also predicts who wins (all 1,541 fights, unknown cards included):
+boards, it also predicts who wins (measured earlier on 1,541 fights, unknown cards
+included):
 
 | | Engine | Total attack and health |
 |---|---|---|
 | Names the winner (from round 2, no draws) | 91% | 69% |
-| Log loss (lower is better) | 0.24 | 0.58 |
+| Log loss (lower is better) | 0.24 (0.20 on the 1,413 above) | 0.58 |
 | Average health lost per fight (really 2.33) | 2.25 | |
 
 Its chances can be taken literally: of the fights it gave 70 to 80%, we won 72%. The
@@ -60,6 +61,23 @@ rules were worked out from these same recordings, so expect slightly less on new
   A character that dies while killing still gets its Slay.
 - Losing a bonus because its giver died never kills, it leaves 1 health.
 
+- Damage that Soltak Ancient prevents still counts as damage survived (Angry, Darkwood
+  Creeper), also from Ring of Meteors: 9 of 9 recorded cases. A blow from a character
+  with 0 attack does not: 0 of 10. The server shows both as 0 damage.
+- Whether prevented damage sets off Cupid was never recorded. That it does not is a guess.
+
+**Cards that need a word**
+- **Echowood** gains what any other character of its side gains in the fight, twice if
+  upgraded: also constant bonuses, such as those that a summoned character finds on the
+  board, and the health that Burn Beard makes of attack. Two of them feed each other, but
+  what one copies is not copied again. It does not lose what others lose.
+- **Cupid**: whoever survives its damage attacks its own side at once, as in any other
+  attack, before other effects. If both die, the one that Cupid hit goes first.
+- **The Round Table** sets everyone's bonus before it gives the first.
+- **Shoulder Faeries** have the attack of the strongest Evil and the health of the
+  healthiest Good character on their board as the fight starts, twice if upgraded. That
+  does not change during the fight.
+
 **New characters**
 - They take the place of the dead one, else the next free one to the right, then to the
   left, then in the other row.
@@ -73,7 +91,7 @@ one.
 
 `unknown(side)` names cards that matter in a fight and that the engine ignores: Monster
 Book, Deck of Many Things and The 9th Book of Merlin (random spells), Ambrosia, Captain
-Croc, Echowood, Triply, Cupid, Shoulder Faeries, Mordred and Mihri, King Lion.
+Croc, Mordred and Mihri, King Lion.
 
 Least certain among the others are The World Tree (13 of 22 fights the same), Phoenix
 Feather (5 of 9), and Juliet and Friendly Spirit (about 3 in 4).

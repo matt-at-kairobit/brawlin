@@ -28,6 +28,7 @@ NOT_IN_FIGHTS = {
     "Gingerbread Knight", "Lucky", "Sleeping Princess", "Spell Weaver",
     "Princess Wight", "Aon", "Lonely Prince", "Scion of the Storm", "Amy",
     "Nian, Sea Terror", "Baby Dragon", "Sherwood Sureshot", "Hungry Hungry Hippocampus",
+    "Shoulder Faeries",
     # Treasures
     "Sky Castle", "Merlin's Hat", "Gloves of Thieving", "Treasure Map", "Crystal Ball",
     "Coin of Charon", "Fancy Pants", "Spinning Wheel", "Skip's Skipping Stone", "Mimic",
@@ -240,9 +241,11 @@ def _owl(fight: Fight, side: Side) -> None:
 
 
 def _round_table(fight: Fight, side: Side) -> None:
-    for f in side.alive():
-        most = max(f.attack, f.health)
-        fight.give(f, most - f.attack, most - f.health)
+    # All bonuses are set before the first is given, as Echowood grows with each.
+    most = [(f, max(f.attack, f.health)) for f in side.alive()]
+    lacking = [(f, top - f.attack, top - f.health) for f, top in most]
+    for f, attack, health in lacking:
+        fight.give(f, attack, health)
 
 
 def _beans(fight: Fight, side: Side) -> None:
@@ -523,6 +526,19 @@ def dealt(f: Fighter, amount: int) -> None:
 def grown(f: Fighter) -> None:
     if f.name == "Lancelot" and max(f.attack, f.health) >= 25:
         progress(f)
+
+
+def echo(f: Fighter, attack: int, health: int) -> None:
+    """Echowood gains what another one of its side does, but not what it loses. What it
+    gains this way does not count for a second Echowood."""
+    attack, health = max(attack, 0), max(health, 0)
+    if not (attack or health):
+        return
+    for other in f.side.alive():
+        if other.name == "Echowood" and other is not f:
+            other.attack += attack * other.copies
+            other.health += health * other.copies
+            other.full += health * other.copies
 
 
 def _first_dead(fight: Fight, f: Fighter) -> None:
@@ -812,13 +828,14 @@ HANDLED = (
     {"Beauty", "The World Tree", "Muerte", "Phoenix Feather", "Fallen Angel"}
     | {"Doombreath", "Wand of Weirding", "Lightning Dragon", "Time Flies"}
     | {"Rotten Appletree", "Medusa", "The White Stag", "Oni Tyrant"}
-    | {"Copycat", "Soltak Ancient", "Dubly", "Burn Beard", "Trojan Donkey", "Angry"}
+    | {"Copycat", "Soltak Ancient", "Dubly", "Triply", "Burn Beard", "Angry"}
+    | {"Trojan Donkey"}
     | {"Darkwood Creeper", "Water Wraith", "Bearded Vulture", "Queen of Hearts"}
     | {"Court Wizard", "Shadow Assassin", "Riverwish Mermaid", "Eye of Ares"}
     | {"Evil Eye", "Horn of Olympus", "Sword of Fire and Ice", "Ring of Thunder"}
     | {"Dracula's Saber", "Ancient Sarcophagus", "Mirror Mirror", "Bad Moon"}
     | {"Spear of Achilles", "Summoning Portal", "Reduplicator", "Cursed Throne"}
-    | {"Geppetto", "Pup the Magic Dragon", "Sad Dracula"}
+    | {"Geppetto", "Pup the Magic Dragon", "Sad Dracula", "Echowood", "Cupid"}
     | {*BONUSES, *START, *START_SPELLS, *START_TREASURES, *SLAY, *LAST_BREATH}
 )
 

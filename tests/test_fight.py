@@ -37,6 +37,11 @@ ALL = [
     params(23, "Riddle", 4, 1, 1, "Something no one wrote down."),
     params(24, "Lightning Dragon", 6, 9, 1, "Attacks at once."),
     params(25, "Ashwood Elm", 5, 0, 8, "Health as attack.", tribes=["Treant"]),
+    params(35, "Echowood", 6, 1, 1, "Grows with others.", tribes=["Treant"]),
+    params(36, "Echowood", 6, 2, 2, "Grows twice.", golden=True, tribes=["Treant"]),
+    params(37, "Cupid", 5, 1, 10, "In love.", keywords=["Flying", "Ranged"]),
+    params(38, "Burn Beard", 6, 4, 20, "Attack is health.", tribes=["Treant"]),
+    params(39, "The Round Table", 6, 0, 0, "Raise the lower.", "Treasure"),
     params(30, "Hermes' Sandals", 2, 0, 0, "Go first.", "Treasure"),
     params(31, "Orb", 3, 0, 0, "Your characters have +1/+1.", "Treasure"),
     params(32, "Mimic", 6, 0, 0, "Double.", "Treasure"),
@@ -298,6 +303,76 @@ class AbilitiesTest(unittest.TestCase):
     def test_names_what_it_does_not_know(self):
         self.assertEqual(unknown(side(fighter("Riddle", 0))), {"Riddle"})
         self.assertEqual(unknown(side(fighter("Romeo", 0), fighter("Mim", 4))), set())
+
+
+class EchowoodTest(unittest.TestCase):
+    def test_gains_what_others_do(self):
+        ours = side(fighter("Soldier", 0), fighter("Echowood", 5))
+        fight = Watched(ours, side(fighter("Wall", 0)))
+        soldier, echo = ours.fighters
+        fight.give(soldier, 2, 3)
+        self.assertEqual((echo.attack, echo.health, echo.full), (3, 4, 4))
+        fight.give(soldier, -5, 0)  # but not what they lose
+        self.assertEqual(echo.attack, 3)
+        self.assertEqual(echo.gained, (0, 0))
+
+    def test_as_much_as_they_make_of_it(self):
+        ours = side(fighter("Burn Beard", 0), fighter("Echowood", 5, golden=True))
+        fight = Watched(ours, side(fighter("Wall", 0)))
+        fight.give(ours.fighters[0], 5, 0)
+        self.assertEqual((ours.fighters[1].attack, ours.fighters[1].health), (12, 12))
+
+    def test_two_feed_each_other_once(self):
+        ours = side(fighter("Echowood", 0), fighter("Echowood", 5))
+        fight = Watched(ours, side(fighter("Wall", 0)))
+        fight.give(ours.fighters[0], 4, 4)
+        self.assertEqual([f.attack for f in ours.fighters], [5, 5])
+
+    def test_constant_bonuses_of_the_summoned_count(self):
+        ours = side(fighter("Black Cat", 0), fighter("Echowood", 5), treasures=["Orb"])
+        fight = Watched(ours, side(fighter("Wall", 0)))
+        cat, echo = ours.fighters
+        cat.health = 0
+        fight.settle()
+        self.assertEqual(ours.board[0].name, "Cat")
+        self.assertEqual((echo.attack, echo.health), (2, 2))
+
+    def test_the_round_table_sets_all_bonuses_first(self):
+        wall = fighter("Wall", 0, 0, 10)
+        ours = side(wall, fighter("Echowood", 1, 1, 5), treasures=["The Round Table"])
+        fight = Watched(ours, side(fighter("Wall", 0)))
+        fight.start()
+        self.assertEqual((wall.attack, wall.health), (10, 10))
+        # 10 from the wall, and the 4 it lacked at the start.
+        self.assertEqual((ours.fighters[1].attack, ours.fighters[1].health), (15, 5))
+
+
+class CupidTest(unittest.TestCase):
+    def blows(self, *theirs):
+        fight = Watched(side(fighter("Cupid", 0)), side(*theirs))
+        fight.attack(fight.sides[0].fighters[0])
+        return fight
+
+    def test_the_victim_attacks_its_own_side(self):
+        fight = self.blows(fighter("Soldier", 1), fighter("Wall", 2), fighter("Bossy", 5))
+        self.assertEqual(fight.blows, [(True, 0, 5), (False, 5, 1)])
+        soldier, _, bossy = fight.sides[1].fighters
+        self.assertTrue(bossy.dead)  # 1 from Cupid, and the soldier hits back
+        self.assertEqual(soldier.health, 1)
+
+    def test_not_when_dead_alone_or_shielded(self):
+        one = fighter("Soldier", 5, 3, 1)
+        self.assertEqual(len(self.blows(one, fighter("Wall", 1)).blows), 1)
+        self.assertEqual(len(self.blows(fighter("Soldier", 1)).blows), 1)
+        guard = fighter("Soltak Ancient", 1)
+        self.assertEqual(len(self.blows(guard, fighter("Soldier", 5)).blows), 1)
+
+    def test_two_behind_a_guard_do_not_go_on_forever(self):
+        guards = fighter("Soltak Ancient", 0), fighter("Soltak Ancient", 2)
+        fight = Watched(side(fighter("Cupid", 0)), side(
+            *guards, fighter("Cupid", 4), fighter("Cupid", 5), fighter("Cupid", 6)
+        ))  # fmt: skip
+        fight.run()
 
 
 class MirrorTest(unittest.TestCase):

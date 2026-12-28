@@ -255,10 +255,12 @@ class Fight:
         later = [f for f in able if f.slot > slot or (f.slot == slot and f is not last)]
         return next(iter(later or able), None)
 
-    def attack(self, attacker: Fighter) -> None:
-        enemies = self.other(attacker.side)
+    def attack(self, attacker: Fighter, enemies: Side | None = None) -> None:
+        """Cupid can make a character attack its own side."""
+        enemies = enemies or self.other(attacker.side)
         rows = (BACK, FRONT) if attacker.has("Flying") else (FRONT, BACK)
-        targets = enemies.alive(rows[0]) or enemies.alive(rows[1])
+        rows = ([f for f in enemies.alive(row) if f is not attacker] for row in rows)
+        targets = next(filter(None, rows), None)
         if not targets:
             return
         self.attacks += 1
@@ -271,9 +273,12 @@ class Fight:
             blows += [(other, attacker.attack, attacker) for other in behind]
         if not attacker.has("Ranged"):
             blows.append((attacker, target.attack, target))
+        before = target.health
         hurt = [f for f, amount, _ in blows if self.damage(f, amount, attacker)]
         for _, amount, source in blows:
             abilities.dealt(source, amount)
+        if attacker.name == "Cupid" and 0 < target.health < before:  # not if shielded
+            self.attack(target, target.side)
         self.settle(hurt, attacker, target)
         abilities.after_attack(self, attacker)
 
@@ -293,12 +298,15 @@ class Fight:
             if fighter.health > 0 and not fighter.dead:
                 abilities.survived(self, fighter)
         slain = attacker is not None and target.health <= 0
+        leader = target  # the one attacked goes first
+        if attacker and attacker.side is target.side:  # because Cupid attacked it
+            leader = attacker
         first = True
         while dying := [
             f for side in self.sides for f in side.alive() if f.health <= 0
         ]:
-            if first and target in dying:  # the one attacked goes first
-                dying.sort(key=lambda f: f is not target)
+            if first and leader in dying:
+                dying.sort(key=lambda f: f is not leader)
             for fighter in dying:
                 fighter.dead = True
                 del fighter.side.board[fighter.slot]
@@ -326,6 +334,7 @@ class Fight:
             root = fighter.root
             root.gained = root.gained[0] + attack, root.gained[1] + health
         abilities.grown(fighter)
+        abilities.echo(fighter, attack, health)
         self.refresh()
 
     def refresh(self) -> None:
@@ -340,6 +349,7 @@ class Fight:
                 fighter.attack = max(fighter.attack + attack, 0)
                 fighter.full += health
                 abilities.grown(fighter)
+                abilities.echo(fighter, attack, health)
                 if health > 0:
                     fighter.health += health
                 elif fighter.health > 0:  # losing a bonus does not kill

@@ -457,14 +457,19 @@ impl<'a> Fight<'a> {
     }
 
     pub fn attack(&mut self, attacker: usize) {
-        let enemies = 1 - self.all[attacker].side;
+        self.attack_side(attacker, 1 - self.all[attacker].side);
+    }
+
+    /// Cupid can make a character attack its own side.
+    fn attack_side(&mut self, attacker: usize, enemies: usize) {
         let rows = match self.has(attacker, keyword::FLYING) {
             true => [BACK, FRONT],
             false => [FRONT, BACK],
         };
-        let mut targets = self.sides[enemies].alive(rows[0]);
+        let others = |row| self.sides[enemies].alive(row).filter(|f| f != attacker);
+        let mut targets = others(rows[0]);
         if targets.is_empty() {
-            targets = self.sides[enemies].alive(rows[1]);
+            targets = others(rows[1]);
         }
         if targets.is_empty() {
             return;
@@ -479,7 +484,11 @@ impl<'a> Fight<'a> {
                 hurt.push(who);
             }
         };
-        let answer = self.all[target].attack;
+        let Fighter {
+            attack: answer,
+            health: before,
+            ..
+        } = self.all[target];
         let mut others = Group::default();
         if self.name(attacker) == Name::Doombreath {
             others = self.sides[enemies].alive(behind(self.all[target].slot));
@@ -497,6 +506,11 @@ impl<'a> Fight<'a> {
         }
         if answered {
             self.dealt(target, answer);
+        }
+        let left = self.all[target].health;
+        if self.name(attacker) == Name::Cupid && 0 < left && left < before {
+            // Not if it was shielded.
+            self.attack_side(target, enemies);
         }
         self.settle(&hurt, Some((attacker, target)));
         self.after_attack(attacker);
@@ -534,9 +548,10 @@ impl<'a> Fight<'a> {
             if fallen.is_empty() {
                 break;
             }
-            // The one attacked goes first.
+            // The one attacked goes first, unless Cupid made it do this to its own side.
+            let same = |a: usize, b: usize| self.all[a].side == self.all[b].side;
             let ahead = blow
-                .map(|(_, target)| target)
+                .map(|(by, target)| if same(by, target) { by } else { target })
                 .filter(|t| first && fallen.contains(t));
             for f in ahead
                 .into_iter()
@@ -580,6 +595,7 @@ impl<'a> Fight<'a> {
             *gained = (gained.0 + attack, gained.1 + health);
         }
         self.grown(f);
+        self.echo(f, attack, health);
         self.refresh();
     }
 
@@ -597,6 +613,7 @@ impl<'a> Fight<'a> {
                 fighter.attack = (fighter.attack + attack).max(0);
                 fighter.full += health;
                 self.grown(f);
+                self.echo(f, attack, health);
                 let fighter = &mut self.all[f];
                 if health > 0 {
                     fighter.health += health;

@@ -325,10 +325,15 @@ impl Fight<'_> {
                 }
             }
             Name::RoundTable => {
-                for f in board {
+                // All are set before the first is given, as Echowood grows with each.
+                let lacks = |&f: &usize| {
                     let (attack, health) = (self.all[f].attack, self.all[f].health);
                     let most = attack.max(health);
-                    self.give(f, most - attack, most - health, false);
+                    (f, most - attack, most - health)
+                };
+                let lacking: Vec<_> = board.iter().map(lacks).collect();
+                for (f, attack, health) in lacking {
+                    self.give(f, attack, health, false);
                 }
             }
             Name::JumpingBeans if !board.is_empty() => {
@@ -666,6 +671,24 @@ impl Fight<'_> {
         let fighter = &self.all[f];
         if self.name(f) == Name::Lancelot && fighter.attack.max(fighter.health) >= 25 {
             self.progress(f, 1);
+        }
+    }
+
+    /// Echowood gains what another one of its side does, but not what it loses. What it
+    /// gains this way does not count for a second Echowood.
+    pub fn echo(&mut self, f: usize, attack: i64, health: i64) {
+        let (attack, health) = (attack.max(0), health.max(0));
+        if attack == 0 && health == 0 {
+            return;
+        }
+        for other in self.friends(f) {
+            if other != f && self.name(other) == Name::Echowood {
+                let copies = self.copies(other);
+                let fighter = &mut self.all[other];
+                fighter.attack += attack * copies;
+                fighter.health += health * copies;
+                fighter.full += health * copies;
+            }
         }
     }
 

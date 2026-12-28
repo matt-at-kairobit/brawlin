@@ -1,5 +1,6 @@
 import random
 import unittest
+from unittest import mock
 
 from brawlin import catalog
 from brawlin.fast import LIBRARY, Engine, Luck, NotBuilt, SameLuck, ended, table
@@ -141,6 +142,21 @@ class RealCardsTest(unittest.TestCase):
             fight = SameLuck(self.cards, ours, theirs, seed)
             result = fight.run()
             self.assertEqual(fast, ended(fight, result, fight.luck.count), seed)
+
+    def test_cards_that_feed_on_each_other_do_the_same(self):
+        names = {"Echowood", "Cupid", "Soltak Ancient", "Ashwood Elm", "Burn Beard"}
+        names |= {"Good Boy", "Triply", "Angry", "Medusa", "Shoulder Faeries"}
+        some = [p for p in self.kinds["Character"] if p.name in names]
+        table = [p for p in self.kinds["Treasure"] if p.name == "The Round Table"]
+        kinds = {"Character": some, "Treasure": self.kinds["Treasure"] + 30 * table}
+        with mock.patch.object(type(self), "kinds", self.kinds | kinds):
+            for seed in range(1500):
+                rng = random.Random(seed)
+                ours, theirs = self.some_side(rng), self.some_side(rng)
+                fast = self.engine.fight(ours, theirs, seed)
+                fight = SameLuck(self.cards, ours, theirs, seed)
+                result = fight.run()
+                self.assertEqual(fast, ended(fight, result, fight.luck.count), seed)
 
     @unittest.skipUnless(RECORDINGS, "no recordings available")
     def test_recorded_fights_are_the_same(self):
