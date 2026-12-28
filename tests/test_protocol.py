@@ -77,6 +77,19 @@ class ClientMessageTest(unittest.TestCase):
 
 
 class ServerActionTest(unittest.TestCase):
+    def test_an_emote_comes_outside_the_queue(self):
+        """As captured in a game against people, with another player id."""
+        words = "AB" * 16, "EMOTE_HAPPY"
+        body = bytes.fromhex("3b7e1fa300000000") + struct.pack("<HQ", 25, 0)
+        for word in words:
+            body += struct.pack("<i", len(word)) + word.encode("utf-16-le")
+        said, message = protocol.decode_named(body)
+        self.assertTrue(said)
+        self.assertEqual(message.name, "Emote")
+        self.assertEqual(tuple(message.fields.values()), words)
+        with self.assertRaises(protocol.ProtocolError):
+            protocol.decode_named(body + b"\0")
+
     def test_modify_gold(self):
         payload = text("bot-1") + struct.pack("<i", -2)
         server, message = decode(action(5, payload))

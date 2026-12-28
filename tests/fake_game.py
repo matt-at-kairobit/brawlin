@@ -5,6 +5,7 @@ It checks every command and writes down illegal ones instead of answering.
 
 import random
 import struct
+import time
 
 from brawlin.catalog import CardParams
 from brawlin.protocol import NO_GUID, Zone
@@ -55,8 +56,15 @@ def objects(items):
 
 
 class FakeGame:
-    def __init__(self, rounds=6, seed=1, ignore=(), session="session", away=False):
+    def __init__(self, rounds=6, seed=1, ignore=(), session="session", away=False,
+                 timer=None, opponent="bot-1", fight=0.0):
         self.rounds, self.ignore, self.session = rounds, ignore, session
+        self.timer = timer  # whole seconds that a turn takes, as with people
+        self.opponent = opponent
+        self.fight = fight  # seconds that a fight takes, with a timer
+        self.ends = self.opens = None  # when this turn does, and the next shop
+        self.opened = []  # when each shop did
+        self.asked = []  # (round, seconds left) of every command, with a timer
         self.away = away  # the round ends while the player is disconnected
         self.rng = random.Random(seed)
         self.illegal, self.kinds = [], set()
@@ -115,10 +123,36 @@ class FakeGame:
         out += self.present_shop()
         if self.round > 1:
             out.append(self.discover())
+        self.opened.append(time.perf_counter())
+        if self.timer is not None:
+            self.ends = self.opened[-1] + self.timer
+            out.append(self.time(self.timer))
         return out
 
+    @staticmethod
+    def time(seconds):
+        return action(24, struct.pack("<i?f", seconds, True, 0.0))
+
+    def tick(self):
+        """What happens without anyone asking: the time is up, or the fight over."""
+        now, out = time.perf_counter(), []
+        if self.ends is not None and now >= self.ends:
+            self.ends, self.opens, self.choices = None, now + self.fight, []
+            out = [self.time(0), action(26, b"\0" + self.player() + b"\1")]
+        if self.opens is not None and now >= self.opens:
+            self.opens = None
+            out += self.after_fight()
+        return out
+
+    def after_fight(self):
+        out = [action(33, b"\1" + bytes(4) + text("") * 2)]
+        if self.round < self.rounds:
+            return out + self.shop_phase()
+        self.finished = True
+        return [*out, self.results()]
+
     def present_shop(self):
-        head = self.player() + text("bot-1") + struct.pack("<2i", self.round, 3)
+        head = self.player() + text(self.opponent) + struct.pack("<2i", self.round, 3)
         return [action(18, head), *(action(11, self.shown(s)) for s in self.table)]
 
     def rejoin(self):
@@ -133,6 +167,8 @@ class FakeGame:
             self.choices = []
             return out + self.shop_phase()
         out += self.present_shop()
+        if self.ends is not None:
+            out.append(self.time(self.timer))  # the whole time, to be mean
         return [*out, self.offer()] if self.choices else out
 
     def fill(self):
@@ -172,6 +208,8 @@ class FakeGame:
 
     def command(self, message):
         self.kinds.add(message.name)
+        if self.ends is not None:
+            self.asked.append((self.round, self.ends - time.perf_counter()))
         if message.name in self.ignore:
             return []
         answer = getattr(self, f"on_{message.name.lower()}")(message)
@@ -184,7 +222,8 @@ class FakeGame:
         return next((s for s, c in self.table.items() if c["id"] == guid), None)
 
     def shopping(self):
-        return self.hero is not None and not self.choices and not self.finished
+        fighting = self.timer is not None and self.ends is None
+        return self.hero and not self.choices and not self.finished and not fighting
 
     def on_selectchoice(self, message):
         options = self.choices if self.hero else self.heroes[:1]
@@ -293,14 +332,9 @@ class FakeGame:
         return [action(20, bytes([self.locked]))]
 
     def on_brawl(self, message):
-        if not self.shopping():
+        if not self.shopping() or self.timer is not None:  # then the time ends it
             return None
-        fight = b"\0" + self.player() + b"\1"
-        out = [action(26, fight), action(33, b"\1" + bytes(4) + text("") * 2)]
-        if self.round < self.rounds:
-            return out + self.shop_phase()
-        self.finished = True
-        return [*out, self.results()]
+        return [action(26, b"\0" + self.player() + b"\1"), *self.after_fight()]
 
     def results(self):
         rewards = struct.pack("<7i", 0, 4, 0, 0, 0, 0, 0)

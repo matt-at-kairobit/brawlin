@@ -50,6 +50,9 @@ A packed integer is `(value << 2 | extra bytes)`, little-endian, 1 to 4 bytes.
 
 The name hash is xxHash32 of the message name, widened to 64 bits.
 
+The server's messages are all `QueueActionRPC`, except another player's emote: that comes as
+action 25 under the hash `0xa31f7e3b`, whose name we do not know.
+
 ## 3. Client commands
 
 Each payload starts with 8 zero bytes.

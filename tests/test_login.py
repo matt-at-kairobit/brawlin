@@ -202,7 +202,7 @@ class LoginTest(unittest.TestCase):
             with (
                 mock.patch.object(login, "log_in", return_value=account) as log_in,
                 mock.patch.object(login, "request_practice", lambda _: next(places)),
-                mock.patch.object(__main__, "PACE", 0.0),
+                mock.patch.multiple(__main__, PACE=0.0, PAUSE=0.0),
                 mock.patch.object(harness.run, "__defaults__", (0.0, lambda _: None)),
             ):
                 flags = "--games", "2", "--label", "first try"
@@ -245,7 +245,7 @@ class LoginTest(unittest.TestCase):
                     login, "request_practice",
                     lambda a: real_request(a, web.url, "127.0.0.1"),
                 ),
-                mock.patch.object(__main__, "PACE", 0.0),
+                mock.patch.multiple(__main__, PACE=0.0, PAUSE=0.0),
             ):  # fmt: skip
                 code, output = self.command("play", *flags)
                 self.assertEqual(code, 1)
@@ -292,6 +292,58 @@ class LimitsTest(unittest.TestCase):
             self.run_bot(game)
         self.assertEqual(self.server.commands, [])
         self.assertTrue(self.server.disconnected)
+
+    def test_plays_with_people_only_when_told_to(self):
+        self.run_bot(FakeGame(rounds=2), people=True)
+        game = FakeGame(rounds=2)
+        game.player_again = game.start
+
+        def with_people():
+            person = game.player().replace(text("me"), text("yo"))
+            info, ready, heroes = game.player_again()
+            return [info, action(2, game.player()), action(2, person), ready, heroes]
+
+        game.start = with_people
+        self.run_bot(game, people=True)
+        self.assertTrue(game.finished)
+        self.assertEqual(game.illegal, [])
+
+    def test_the_command_line_leaves_people_alone_by_default(self):
+        cases = {(): (3.0, False), ("--people",): (3.0, True), ("--pace", "1"): (1.0, False)}
+        for flags, (pace, people) in cases.items():
+            seen = self.options(*flags)
+            self.assertEqual((seen["pace"], seen["people"]), (pace, people))
+            self.assertEqual(seen["pause"], 2.0)
+
+    def test_the_command_line_refuses_to_hurry_or_to_go_on_with_people(self):
+        for flags in (("--pace", "0.5"), ("--people", "--games", "2"), ("--pace", "nan")):
+            self.assertIsNone(self.options(*flags), flags)
+
+    def options(self, *flags):
+        """What the bot is told to do, or None if there is no game."""
+        with tempfile.TemporaryDirectory() as folder:
+            catalog.save(list(CATALOG.values()), folder)
+            arguments = [
+                "brawlin", "play", "--strategy", "random", *flags,
+                "--cards", str(Path(folder) / "cards.json"), "--logs", folder,
+            ]  # fmt: skip
+            bot = mock.Mock(strategy="random", files=())
+            bot.return_value.play.return_value = 4
+            out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+            with (
+                mock.patch("sys.argv", arguments),
+                mock.patch.dict(__main__.BOTS, random=bot),
+                mock.patch.object(login, "log_in") as log_in,
+                mock.patch.object(login, "request_practice", return_value=("x", 1)),
+                mock.patch.object(__main__, "GameClient", mock.MagicMock()),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                code = __main__.main()
+            if code:
+                log_in.assert_not_called()
+                return None
+            return bot.call_args.kwargs
 
     def test_moves_keep_their_distance(self):
         game, times = FakeGame(rounds=1), []

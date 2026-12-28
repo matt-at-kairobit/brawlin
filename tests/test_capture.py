@@ -25,7 +25,8 @@ from tests.fake_server import FakeServer
 
 ROOT = Path(__file__).parent.parent
 FOLDER = Path(os.environ.get("BRAWLIN_CAPTURES", ROOT / "captures"))
-CAPTURES = sorted(FOLDER.glob("*.pcapng"))
+EMPTY = 1000  # bytes: Wireshark was started, but there was no game
+CAPTURES = [p for p in sorted(FOLDER.glob("*.pcapng")) if p.stat().st_size > EMPTY]
 GAME_FOLDER = Path.home() / "AppData/LocalLow/Good Luck Games/Storybook Brawl"
 RECORDINGS = sorted(
     Path(os.environ.get("BRAWLIN_RECORDINGS", GAME_FOLDER)).glob("record_*.txt")

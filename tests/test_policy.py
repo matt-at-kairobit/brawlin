@@ -3,6 +3,7 @@ import time
 import unittest
 from collections import Counter
 from dataclasses import replace
+from itertools import islice
 from unittest.mock import patch
 
 from brawlin import catalog
@@ -561,8 +562,9 @@ class RecordedDecisionsTest(unittest.TestCase):
         cards = catalog.load(CARDS)
         policy = ShopPolicy(cards)
         agreed, total = Counter(), Counter()
-        for path in RECORDINGS[::3]:  # plenty, and all of them take half a minute
-            for state, done in decisions([e.message for e in load(path).events]):
+        for path in RECORDINGS:
+            found = decisions([e.message for e in load(path).events])
+            for state, done in islice(found, 0, None, 3):  # some of every game
                 values = policy.values(state, legal_moves(state, cards))
                 if len(values) < 2:
                     continue

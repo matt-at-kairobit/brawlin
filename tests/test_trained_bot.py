@@ -116,7 +116,7 @@ class CommandTest(unittest.TestCase):
             with (
                 mock.patch.object(login, "log_in", return_value=account),
                 mock.patch.object(login, "request_practice", return_value=place),
-                mock.patch.object(__main__, "PACE", 0.0),
+                mock.patch.multiple(__main__, PACE=0.0, PAUSE=0.0),
             ):
                 code, output = self.play()
         self.assertEqual(code, 0, output)

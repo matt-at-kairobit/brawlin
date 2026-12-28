@@ -19,6 +19,8 @@ from .journal import Journal
 
 ACCOUNT = "data/bot-account.txt"
 PACE = 3.0  # seconds between moves, about as fast as a person in our captures
+FASTEST = 1.0  # and what a game with a turn timer needs
+PAUSE = 2.0  # before the first move, in case the last fight is still being shown
 
 
 def main() -> int:
@@ -38,6 +40,14 @@ def main() -> int:
         "--games", type=int, default=1, choices=range(1, harness.MOST_GAMES + 1),
         metavar="N", help=f"how many, one after another (at most {harness.MOST_GAMES})",
     )  # fmt: skip
+    play.add_argument(
+        "--pace", type=float, default=None, metavar="SECONDS",
+        help=f"between moves without a turn timer (default {PACE:g}, least {FASTEST:g})",
+    )  # fmt: skip
+    play.add_argument(
+        "--people", action="store_true",
+        help="go on if other people are in the game: only if the operator agreed to it",
+    )
     play.add_argument("--label", default="", help="a name for this version in stats")
     play.add_argument("--player", default="data/player.pt", help="for --strategy player")
     play.add_argument("--placer", help="for it too: places its characters, not the rules")
@@ -254,6 +264,13 @@ def _play(args: argparse.Namespace) -> int:
     if not Path(args.cards).exists():
         print("No card catalog; run the catalog command first.", file=sys.stderr)
         return 1
+    pace = PACE if args.pace is None else args.pace
+    if args.pace is not None and not FASTEST <= pace <= 60:
+        print(f"--pace must be from {FASTEST:g} to 60 seconds.", file=sys.stderr)
+        return 1
+    if args.people and args.games > 1:
+        print("With --people, play one game at a time.", file=sys.stderr)
+        return 1
     cards = catalog.load(args.cards)
     bot = BOTS[args.strategy]
     if args.strategy == "player":
@@ -277,7 +294,8 @@ def _play(args: argparse.Namespace) -> int:
             print(f"Logging to {journal.path}")
             ticket = account.session_ticket
             with GameClient(host, port, ticket, journal=journal) as game:
-                placement = bot(game, cards, pace=PACE).play()
+                options = {"pace": pace, "pause": PAUSE, "people": args.people}
+                placement = bot(game, cards, **options).play()
         print(f"Finished in place {placement}")
         return placement
 

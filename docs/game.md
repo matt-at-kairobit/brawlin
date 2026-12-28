@@ -47,6 +47,18 @@ One move a second is what our player expects to manage when hurrying. In their l
 turn, without a timer and without hurry, a move took 1.7 seconds. None of the recorded turns with
 1,000 gold had a timer.
 
+The timer starts when our own fight is over, and the round ends for everyone at once, so a long
+fight takes time from the shop. In a captured game against people (`people-1`) the two together
+grew from 36 seconds in round 1 to about 100 in round 6 and 120 in round 12. In a game with a timer
+the [bot](../brawlin/bot.py) goes by that, not by `moves_in`:
+
+- The server sends a fight as it is shown, and opens the shop after it. The bot then waits 2 more
+  seconds.
+- It makes a move each second. The moves left are those that fit before the last 3 seconds, at
+  most as many as `moves_in`, because the networks know no more than that.
+- It does not end its turn, but waits for the timer. We have not seen what ending it early does
+  among people.
+
 Every move counts the same, also moving someone on the board. When the moves left are only enough
 to put everyone in their place, lock and end the turn, our players stop shopping and do that. If the
 moves run out, the turn is over as it is.

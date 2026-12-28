@@ -88,14 +88,23 @@ class LegalMovesTest(unittest.TestCase):
         self.assertEqual([m.target for m in moves(state, "pick")], old)
 
 
+class Restless(RandomBot):
+    """Never ends a turn by itself."""
+
+    moves_per_turn = 1000
+
+    def _pick(self, moves):
+        return super()._pick([m for m in moves if m.kind != "end turn"] or moves)
+
+
 class BotTest(unittest.TestCase):
     """Whole games against the simulated one, over real sockets."""
 
-    def play(self, game, seed=0, loss=0.0, **timing):
+    def play(self, game, seed=0, loss=0.0, drop=None, kind=RandomBot, **timing):
         timing = {"settle": 0.03, "answer_timeout": 1.0, "phase_timeout": 2.0} | timing
-        with FakeServer("t", game=game, loss=loss) as server:
+        with FakeServer("t", game=game, loss=loss, drop=drop) as server:
             with GameClient("127.0.0.1", server.port, "t") as client:
-                bot = RandomBot(client, CATALOG, random.Random(seed), **timing)
+                bot = kind(client, CATALOG, random.Random(seed), **timing)
                 try:
                     placement = bot.play()
                 finally:
@@ -129,6 +138,51 @@ class BotTest(unittest.TestCase):
         bot, _ = self.play(game, 3, answer_timeout=0.2)
         self.assertTrue(game.left)
         self.assertTrue(all(move.kind == "lock" for move in bot.unanswered))
+
+    def test_with_a_turn_timer_it_fills_the_time_and_stops_before_the_end(self):
+        clock = {"timed_pace": 0.05, "spare": 0.5, "pause": 0.3, "phase_timeout": 0.8}
+        for seed in range(2):
+            game = FakeGame(rounds=4, seed=seed, timer=2, fight=0.4, opponent="Ann")
+            clock |= {"kind": Restless, "people": True, "pace": 9.0}  # not this pace
+            bot, placement = self.play(game, seed, **clock)
+            self.assertEqual((placement, game.illegal), (4, []))
+            self.assertNotIn("Brawl", game.kinds)  # it waits for the timer instead
+            lefts = {n: [s for r, s in game.asked if r == n] for n in range(1, 5)}
+            for left in lefts.values():
+                self.assertLessEqual(max(left), 1.75)  # the last fight may still show
+                self.assertGreater(min(left), 0.4)
+                self.assertLess(min(left), 0.8)
+            self.assertEqual(bot.unanswered, [])
+
+    def test_a_timer_that_is_too_short_for_anything(self):
+        game = FakeGame(rounds=3, seed=1, timer=1, opponent="Ann")
+        clock = {"timed_pace": 0.2, "spare": 3.0, "people": True}
+        _, placement = self.play(game, 1, **clock)
+        self.assertEqual((placement, game.illegal), (4, []))
+
+    def test_a_turn_cut_off_in_the_middle(self):
+        """The clock is wrong, so the server ends turns while the bot is busy."""
+        game = FakeGame(rounds=4, seed=2, timer=1, fight=0.3, opponent="Ann")
+        clock = {"timed_pace": 0.02, "spare": -30.0, "answer_timeout": 0.3}
+        _, placement = self.play(game, 2, people=True, kind=Restless, **clock)
+        self.assertEqual(placement, 4)
+        self.assertLessEqual(len(game.illegal), 4)  # at most the last of each turn
+
+    def test_after_rejoining_it_keeps_the_old_end_of_the_turn(self):
+        count = 0
+
+        def drop(command):
+            nonlocal count
+            count += 1
+            return "close" if count == 8 else None
+
+        game = FakeGame(rounds=2, seed=3, timer=2, opponent="Ann")
+        clock = {"timed_pace": 0.1, "spare": 0.5, "rejoin_delays": (0.3,)}
+        clock |= {"kind": Restless, "people": True, "drop": drop}
+        _, placement = self.play(game, 3, **clock)
+        self.assertGreater(count, 8)
+        self.assertEqual((placement, game.illegal), (4, []))
+        self.assertGreater(min(left for _, left in game.asked), 0.35)
 
     def test_stops_when_the_turn_cannot_end(self):
         with self.assertRaisesRegex(Stuck, "end turn"):

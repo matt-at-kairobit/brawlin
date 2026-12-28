@@ -18,6 +18,10 @@ CLIENT_COMMANDS = (
     "SelectChoice", "ConfirmChoice", "Concede",
 )  # fmt: skip
 NAMES = {netcode.xxhash32(n.encode()): n for n in (ACTION_RPC, *CLIENT_COMMANDS)}
+# Someone's emote comes at once, outside the queue. We only know the hash of the name.
+EMOTE = "Emote"
+NAMES[0xA31F7E3B] = EMOTE
+SAID_BY_SERVER = ACTION_RPC, EMOTE
 NO_GUID = "0" * 32
 
 
@@ -269,7 +273,7 @@ def decode_named(body: bytes) -> tuple[bool, Message]:
     name = NAMES.get(digest)
     if name is None:
         raise ProtocolError(f"unknown message hash {digest:#x}")
-    if name == ACTION_RPC:
+    if name in SAID_BY_SERVER:
         message = read_action(r)
     else:
         r.take(8)  # always zero
@@ -289,7 +293,7 @@ def decode_named(body: bytes) -> tuple[bool, Message]:
             }  # fmt: skip
         message = Message(name, fields)
     r.finish()
-    return name == ACTION_RPC, message
+    return name in SAID_BY_SERVER, message
 
 
 def move_card(card: str, zone: Zone, slot: int) -> bytes:

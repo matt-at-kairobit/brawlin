@@ -214,6 +214,17 @@ class LargeBotTest(unittest.TestCase):
                 self.assertTrue(game.finished)
                 self.assertGreater(bot.policy.asked, bot.policy.failed)
 
+    def test_a_game_with_a_turn_timer(self):
+        timing = {"settle": 0.03, "answer_timeout": 0.5, "phase_timeout": 2.0}
+        timing |= {"timed_pace": 0.05, "spare": 0.4, "people": True}
+        kind = LargeBot.using(CATALOG, *self.files)
+        kind.prepare()
+        game = FakeGame(rounds=3, seed=1, timer=2, fight=0.2, opponent="Ann")
+        with FakeServer("t", game=game) as server:
+            with GameClient("127.0.0.1", server.port, "t") as client:
+                self.assertEqual(kind(client, CATALOG, **timing).play(), 4)
+        self.assertEqual((game.illegal, server.problems), ([], []))
+
     def test_its_version_follows_its_networks(self):
         self.assertIs(BOTS["player"], LargeBot)
         one, other = (LargeBot.using({}, *files) for files in (self.files, self.files[:1]))

@@ -105,6 +105,9 @@ class FakeServer:
 
     def _pump(self):
         now = time.perf_counter()
+        if self.game and self.joins:
+            for batch in self.game.tick():
+                self.say(batch)
         while self._outgoing and len(self._unacked) < WINDOW:
             key, frame = self._outgoing.pop(0)
             self._unacked[key] = [frame, 0]

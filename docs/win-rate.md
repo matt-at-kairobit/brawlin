@@ -13,7 +13,8 @@ logs in `logs/`. It needs no connection and can be run at any time.
 [`harness.py`](../brawlin/harness.py) keeps to the operator's terms
 ([login.md](login.md#permission-and-limits)):
 
-- One game at a time, with a minute between games and three seconds between moves.
+- One game at a time, with a minute between games and three seconds between moves
+  (unless `--pace` says otherwise).
 - At most 30 games in one run, about five hours. A next run is up to a person.
 - A lost connection or stuck game costs that game. Two in a row end the run.
 - Anything else ends it at once: a failed login, a server that turns the bot away, a

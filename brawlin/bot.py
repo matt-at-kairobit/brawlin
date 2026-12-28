@@ -6,12 +6,14 @@ import random
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from time import perf_counter, sleep
+from typing import Callable
 
 from . import protocol
 from .catalog import CardParams
 from .client import GameClient, Refused
 from .moves import Move, legal_moves, moves_in
 from .policy import ShopPolicy
+from .protocol import Message
 from .royals import RoyalsPolicy
 from .state import GameState, Phase
 
@@ -23,6 +25,8 @@ PHASE_TIMEOUT = 180.0  # longest wait for a fight to finish
 GAME_TIMEOUT = 3600.0  # no game takes this long
 REJOIN_DELAYS = (2.0, 10.0, 30.0)  # one try after each, for the whole game
 LISTEN = 0.1  # how often to look after the connection while thinking
+TIMED_PACE = 1.0  # seconds from one move to the next when the turn has a timer
+SPARE = 3.0  # seconds before the timer runs out in which we do nothing more
 MOVES_PER_TURN = 25  # locking and repositioning are free, so turns need an end
 
 
@@ -54,6 +58,10 @@ class RandomBot:
         pace: float = 0.0,  # shortest time from one move to the next
         game_timeout: float = GAME_TIMEOUT,
         rejoin_delays: tuple[float, ...] = REJOIN_DELAYS,
+        timed_pace: float = TIMED_PACE,  # instead of `pace` when there is a turn timer
+        spare: float = SPARE,
+        pause: float = 0.0,  # before the first move of a round
+        people: bool = False,  # whether to play when there are other people
     ):
         self.game, self.catalog = game, catalog
         self.rng = rng or random.Random()
@@ -61,7 +69,12 @@ class RandomBot:
         self.unanswered: list[Move] = []  # the server ignored these
         self._settle, self._answer_timeout = settle, answer_timeout
         self._phase_timeout = phase_timeout
-        self._pace = pace
+        self._pace, self._timed_pace = pace, timed_pace
+        self._spare, self._pause, self._people = spare, pause, people
+        self._opened = 0.0  # when this shop did
+        self._ends: float | None = None  # when the timer runs out, if there is one
+        self._timed = 0  # the round that this is about
+        self._finished = 0  # the last round in which we wait for the timer
         self._deadline = perf_counter() + game_timeout
         self._rejoin_delays = list(rejoin_delays)
         self._moves_this_turn = 0
@@ -95,12 +108,21 @@ class RandomBot:
             self._round, self._moves_this_turn = self.state.round, 0
             self._record("turn start")
         self._check_practice()
+        if self._opened + self._pause > perf_counter():
+            self._listen_until(lambda: self._opened + self._pause)
+            return  # to look again
         move = self.choose()
         if move is None:
             return
         self._moves_this_turn += 1
         if move.kind == "end turn":
             self._record("turn end")
+        if move.kind == "end turn" and self._ends is not None:
+            # The round ends for everyone at once, when the time is up.
+            log.info("round %d: done, waiting for the timer", self.state.round)
+            self.game.journal.write("move", kind=move.kind, move="wait for the timer")
+            self._finished = self.state.round
+            return
         self._do(move)
 
     def _leave(self) -> None:
@@ -134,7 +156,7 @@ class RandomBot:
         if not moves:
             raise Stuck("no legal move")
         ending = [move for move in moves if move.kind == "end turn"]
-        if ending and self._moves_this_turn >= self._most_moves():
+        if ending and self._moves_left() <= 0:
             moves = ending
         elif ending and self.unanswered:
             ignored = {move.commands for move in self.unanswered}
@@ -144,6 +166,14 @@ class RandomBot:
     def _most_moves(self) -> int:
         return self.moves_per_turn
 
+    def _moves_left(self) -> int:
+        """In this turn: what is allowed, and what there is time for."""
+        left = self._most_moves() - self._moves_this_turn
+        if self._ends is not None:
+            time = self._ends - self._spare - perf_counter()
+            left = min(left, int(time / max(self._timed_pace, 0.001)))
+        return max(left, 0)
+
     def _pick(self, moves: list[Move]) -> Move:
         # Pick the kind first: there are far more ways to reposition than to buy.
         kind = self.rng.choice(sorted({move.kind for move in moves}))
@@ -151,6 +181,8 @@ class RandomBot:
 
     def _check_practice(self) -> None:
         """Practice opponents are called bot-1 to bot-7; people are not."""
+        if self._people:
+            return
         people = [p for p in self.state.players if not p.startswith("bot-")]
         if len(people) > 1:
             raise NotPractice("another person is in this game")
@@ -162,7 +194,7 @@ class RandomBot:
         text, journal = self.describe(move), self.game.journal
         log.info("round %d: %s", self.state.round, text)
         journal.write("move", kind=move.kind, move=text)
-        earliest = perf_counter() + self._pace
+        sent = perf_counter()
         for command in move.commands:
             self.game.send(command)
         while not (answered := self._listen(self._answer_timeout)):
@@ -170,8 +202,7 @@ class RandomBot:
             # wait for it to recover, or for poll() to say that it is lost.
             if not self.game.undelivered:
                 break
-        while (left := earliest - perf_counter()) > 0:
-            answered |= self._listen(left)
+        answered |= self._listen_until(lambda: sent + self._distance())
         if answered:
             return
         log.warning("no answer to: %s", text)
@@ -182,7 +213,8 @@ class RandomBot:
 
     def _wait_for_turn(self) -> None:
         """Until there is something to decide, or the game is over."""
-        deadline = perf_counter() + self._phase_timeout
+        # With a timer, what is left of it comes before the fight.
+        deadline = max(perf_counter(), self._ends or 0) + self._phase_timeout
         while not self._can_act():
             if self.state.phase is Phase.OVER:
                 return
@@ -191,7 +223,35 @@ class RandomBot:
             self._listen(1.0)
 
     def _can_act(self) -> bool:
-        return self.state.choice is not None or self.state.phase is Phase.SHOP
+        if self.state.choice is not None:
+            return True
+        waiting = self._finished == self.state.round and self._ends is not None
+        return self.state.phase is Phase.SHOP and not waiting
+
+    def _take(self, message: Message) -> None:
+        self.state.apply(message)
+        self._applied += 1
+        now = perf_counter()
+        if message.name == "EnterShopPhase":
+            self._opened = now
+            if self._timed != self.state.round:
+                self._ends = None
+        elif message.name == "UpdateTurnTimer" and message["enabled"]:
+            ends = now + message["seconds"]
+            if self._ends is not None and self._timed == self.state.round:
+                ends = min(ends, self._ends)  # after rejoining, trust the shorter one
+            self._ends, self._timed = ends, self.state.round
+
+    def _distance(self) -> float:
+        """The shortest time from one move to the next."""
+        return self._pace if self._ends is None else self._timed_pace
+
+    def _listen_until(self, moment: Callable[[], float]) -> bool:
+        """The moment can change with what we hear."""
+        heard = False
+        while (left := moment() - perf_counter()) > 0:
+            heard |= self._listen(left)
+        return heard
 
     def _listen(self, timeout: float) -> bool:
         """Take in messages until they pause; False if none came at all."""
@@ -200,8 +260,7 @@ class RandomBot:
         while messages:
             heard = True
             for message in messages:
-                self.state.apply(message)
-                self._applied += 1
+                self._take(message)
             if perf_counter() >= self._deadline:
                 break
             messages = self.game.poll(self._settle)
@@ -238,11 +297,11 @@ class ShopBot(RandomBot):
         return self.policy_type(self.catalog, self.rng)
 
     def _most_moves(self) -> int:
-        """As many as there is time for with a turn timer, which Practice does not have."""
+        """As many as a turn timer usually has time for, also in Practice, without one."""
         return moves_in(self.state.round)
 
     def _pick(self, moves: list[Move]) -> Move:
-        self.state.moves_left = max(self._most_moves() - self._moves_this_turn, 0)
+        self.state.moves_left = self._moves_left()
         return self.policy.choose(self.state, moves)
 
 
@@ -308,8 +367,7 @@ class AheadBot(TrainedBot):
                     messages += self.game.poll(LISTEN)
         finally:
             for message in messages:  # not before: it was thinking about this state
-                self.state.apply(message)
-                self._applied += 1
+                self._take(message)
         move = thought.result()
         if messages and move not in legal_moves(self.state, self.catalog):
             return None

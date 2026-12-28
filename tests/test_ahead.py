@@ -18,7 +18,7 @@ from brawlin.fight import Cards
 from brawlin.game import Game
 from brawlin.learned import TRAINED, LearnedPolicy, options, shipped
 from brawlin.moves import legal_moves
-from brawlin.protocol import Zone
+from brawlin.protocol import Message, Zone
 from brawlin.shop import Stock
 from tests.fake_game import CATALOG as FAKE
 from tests.fake_game import FakeGame
@@ -161,7 +161,7 @@ class LookAheadTest(unittest.TestCase):
         self.assertGreater(len(polls), 3)
 
     def test_drops_a_move_that_is_no_longer_possible(self):
-        game, message = mock.Mock(), object()
+        game, message = mock.Mock(), Message("ModifyGold", {"change": 0})
         inbox = [message]
         game.poll.side_effect = lambda timeout: [inbox.pop()] if inbox else []
         bot = AheadBot(game, self.catalog, random.Random(1))
