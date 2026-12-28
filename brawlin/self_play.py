@@ -17,7 +17,7 @@ See docs/player.md.
 
 import random
 from collections.abc import Callable, Generator, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 import numpy as np
@@ -87,6 +87,11 @@ class Decisions:
             for name in fields(cls)[1:]
         ]
         return cls(Positions.joined([part.positions for part in parts]), *rest)
+
+    def ending(self, known: np.ndarray | bool) -> "Decisions":
+        """Without the places where it is not known, so that those are not learned."""
+        places = np.where(known, self.positions.places, 0)
+        return replace(self, positions=replace(self.positions, places=places))
 
 
 @dataclass
@@ -235,13 +240,15 @@ def _decided(going, seat, side, turn, shop, rng, keep) -> Generator:
         seen = tokens(shop.state(), shop.shown(), _mind.engine)
         rows = about(rows, seen)
         chances = yield "player", (seen, rows)
-        first = best_kind(rows, chances)
-        if side == "player" or rng.random() >= SEARCHED:
-            return first, chances
-        tried = tries(chances, first, rng)
-        values = yield from _tried(turn, shop, rng, _tries, tried, "player")
-        chances = improved(chances, tried, values, _beta)
-        best = best_kind(rows, chances)
+        first = best = best_kind(rows, chances)
+        tried = [first]
+        if side == "searcher":
+            if rng.random() >= SEARCHED:
+                return first, chances
+            tried = tries(chances, first, rng)
+            values = yield from _tried(turn, shop, rng, _tries, tried, "player")
+            chances = improved(chances, tried, values, _beta)
+            best = best_kind(rows, chances)
     else:
         thought = turn.think(shop)
         chances, kinds = thought.chances, thought.view.options[:, : len(KINDS)]
@@ -376,17 +383,50 @@ def _kept(going: _Going) -> Decisions:
 # Games to learn from
 
 
+def few(positions: Positions, each: int, seed: int) -> np.ndarray:
+    """Marks so many positions of each player in each game, by chance. All others say the
+    same about how it ended, and a network that hears that often knows it by heart."""
+    order = np.random.default_rng(seed).permutation(len(positions))
+    # A place tells who it was.
+    players = positions.games * (SEATS + 1) + positions.places
+    order = order[np.argsort(players[order], kind="stable")]
+    _, counts = np.unique(players, return_counts=True)
+    starts = np.cumsum(counts) - counts
+    marked = np.zeros(len(positions), bool)
+    marked[order[np.arange(len(order)) - np.repeat(starts, counts) < each]] = True
+    return marked
+
+
 def copying(seeds: Sequence[int], keep: float) -> tuple[Decisions | None, list[Match]]:
     """The trained player on every seat."""
     matches = [Match(seed, ["trained"] * SEATS) for seed in seeds]
     return play(matches, Record("trained", keep), LOOSE), matches
 
 
-def improving(
-    seeds: Sequence[int], cast: Sequence[str]
-) -> tuple[Decisions | None, list[Match]]:
-    """The player learns from its own search, against those of `cast` who do not."""
-    matches = [
+def _matches(seeds: Sequence[int], cast: Sequence[str]) -> list[Match]:
+    return [
         Match(seed, random.Random(seed).sample(list(cast), len(cast))) for seed in seeds
     ]
-    return play(matches, Record("searcher"), 0), matches
+
+
+def improving(
+    seeds: Sequence[int], cast: Sequence[str], each: int | None = None
+) -> tuple[Decisions | None, list[Match]]:
+    """The player learns from its own search, against those of `cast` who do not. Only
+    `each` decisions of a searcher know how its game ended, or all."""
+    matches = _matches(seeds, cast)
+    found = play(matches, Record("searcher"), 0)
+    if found and each is not None:
+        found = found.ending(few(found.positions, each, seeds[0]))
+    return found, matches
+
+
+def quick(
+    seeds: Sequence[int], cast: Sequence[str], each: int, loose: int = 0
+) -> tuple[Decisions | None, list[Match]]:
+    """Games without a search, for how they end: `each` decisions of a player."""
+    matches = _matches(seeds, cast)
+    found = play(matches, Record("player"), loose)
+    if found:
+        found = found.take(np.flatnonzero(few(found.positions, each, seeds[0])))
+    return found, matches

@@ -1,6 +1,8 @@
 import random
 import tempfile
 import unittest
+from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from statistics import mean, stdev
 from unittest import mock
@@ -220,6 +222,38 @@ class SelfPlayTest(unittest.TestCase):
         self.assertTrue(np.allclose(np.add.reduceat(some.chances, [0]), 3))
         self.assertEqual(len(Decisions.joined([some, found])), len(found) + 3)
 
+    def test_few_decisions_know_how_a_game_ended(self):
+        cast = ["searcher"] * 2 + ["player"] + ["trained"] * 5
+        with mock.patch.object(self_play, "SEARCHED", 0.1):
+            whole, _ = self_play.improving([1, 2], cast)
+            found, _ = self_play.improving([1, 2], cast, each=3)
+        self.assertTrue((whole.positions.places > 0).all())
+        self.assertTrue(np.array_equal(whole.chances, found.chances))
+        told = found.positions.places > 0
+        self.assertTrue(
+            np.array_equal(whole.positions.places[told], found.positions.places[told])
+        )
+        self.assertEqual(self.seats(found.take(np.flatnonzero(told))), [3] * 4)
+        self.assertFalse(found.ending(False).positions.places.any())
+
+    def test_quick_games_are_about_the_player(self):
+        cast = ["player"] * 6 + ["trained"] * 2
+        found, matches = self_play.quick([3, 4], cast, each=2)
+        self.assertEqual(self.seats(found), [2] * 12)
+        for match in matches:
+            here = found.positions.places[found.positions.games == match.seed]
+            mine = match.places[np.array(match.sides) == "player"]
+            self.assertEqual(set(here), set(mine))
+        again, _ = self_play.quick([3, 4], cast, each=2)
+        self.assertTrue(np.array_equal(found.options, again.options))
+        other, _ = self_play.quick([3, 4], cast, each=2, loose=500)
+        self.assertFalse(np.array_equal(found.options, other.options))
+
+    def seats(self, found):
+        """How many decisions there are of each player in each game."""
+        ends = zip(found.positions.games, found.positions.places, strict=True)
+        return sorted(Counter(ends).values())
+
     def test_a_broken_game_does_not_stop_the_others(self):
         real = self_play._round
 
@@ -304,11 +338,76 @@ class PlayerTest(unittest.TestCase):
         pairs = zip(player.decide(self.found), again.decide(self.found), strict=True)
         self.assertTrue(all(np.allclose(one, other) for one, other in pairs))
 
+    def test_choices_and_places_are_learned_apart(self):
+        def weights(decisions):
+            player = Player.new(self.engine, Size(16, 1, 2))
+            for layer in (player.network.score, player.network.places):
+                torch.nn.init.normal_(layer.weight)
+            losses = player.study(decisions, torch.optim.SGD(player.network.parameters()))
+            grads = player.network.score.weight.grad, player.network.places.weight.grad
+            return losses, [None if g is None else g.clone() for g in grads]
+
+        some = self.found.take(np.arange(20))
+        silent = replace(some, chances=np.zeros_like(some.chances))
+        both, (score, places) = weights(some)
+        ends, (none, alone) = weights(silent)
+        self.assertFalse(none.any())
+        self.assertTrue(np.isnan(ends["choices"]))
+        self.assertAlmostEqual(ends["places"], both["places"], 5)
+        self.assertGreater(torch.cosine_similarity(alone, places, 1).min(), 0.999)
+        choices, (alone, none) = weights(some.ending(False))
+        self.assertFalse(none.any())
+        self.assertTrue(np.isnan(choices["places"]))
+        self.assertAlmostEqual(choices["choices"], both["choices"], 5)
+        self.assertGreater(torch.cosine_similarity(alone, score, 1).min(), 0.999)
+        # Company that says nothing about one of them does not make it count less.
+        mixed, _ = weights(Decisions.joined([silent, some.ending(False)]))
+        self.assertAlmostEqual(mixed["places"], both["places"], 5)
+        self.assertAlmostEqual(mixed["choices"], both["choices"], 5)
+
+    def test_some_games_are_never_learned_from(self):
+        def teaching(stage, kind, number):
+            games = player_training.Players(stage, CARDS, None, 1, ["cpu"], 0)
+            self.addCleanup(games.__exit__)
+            return games._to_learn(self.found, kind, number), games.held
+
+        for stage, kind in (("improve", "quick"), ("improve", "loose")):
+            learned, held = teaching(stage, kind, 1)
+            self.assertFalse(held or learned.chances.any())
+            self.assertTrue(learned.positions.places.all())
+            learned, held = teaching(stage, kind, 0)
+            self.assertIsNone(learned)
+            self.assertEqual(len(held[0]), len(self.found))
+        for stage, kind in (("improve", "searched"), ("repair", "quick")):
+            learned, held = teaching(stage, kind, 8)
+            self.assertFalse(learned.positions.places.any())
+            self.assertTrue(np.array_equal(learned.chances, self.found.chances))
+            self.assertEqual(len(held[0]), len(self.found))
+            learned, held = teaching(stage, kind, 9)
+            self.assertIs(learned, self.found)
+            self.assertFalse(held)
+        learned, held = teaching("copy", "copied", 0)
+        self.assertIs(learned, self.found)
+
+    def test_which_games_are_played(self):
+        def kinds(stage):
+            games = player_training.Players(stage, CARDS, None, 1, ["cpu"], 0)
+            self.addCleanup(games.__exit__)
+            found = []
+            for games.sent in range(10):
+                found.append(games._kind())
+            return Counter(found)
+
+        self.assertEqual(kinds("copy"), {"copied": 10})
+        self.assertEqual(kinds("improve"), {"searched": 2, "quick": 4, "loose": 4})
+        self.assertEqual(kinds("repair"), {"quick": 5, "loose": 5})
+
     def test_how_far_one_side_is_ahead(self):
         sides = ["searcher"] * 4 + ["trained"] * 4
         matches = [Match(n, sides, tuple(range(8))) for n in range(3)] + [Match(9, sides)]
         self.assertEqual(player_training.ahead(matches, "searcher", "trained"), (4, 0))
         self.assertIsNone(player_training.ahead(matches[:1], "searcher", "trained"))
+        self.assertIsNone(player_training.ahead(matches, "searcher", "player"))
 
     def test_both_stages_and_going_on(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -344,8 +443,16 @@ class PlayerTest(unittest.TestCase):
             self.assertGreater(kept().about["seconds"], before.about["seconds"] + 1)
             taken = [p.steps["state"][0]["step"].item() for p in (before, kept())]
             self.assertEqual(taken, [improved[-1]["steps"], more[-1]["steps"]])
+            for line in (improved[-1], more[-1]):
+                self.assertIn("surprise, new games", line)
             with self.assertRaisesRegex(ValueError, "at least one world"):
                 train("improve", 1, tries=0)
+            with mock.patch.object(player_training, "GAMES", 1):
+                played, repaired = kept().about, train("repair", 4)
+            self.assertIn("agrees", repaired[-1])
+            self.assertNotIn("changed by search", repaired[-1])
+            # Later games of the other stage are new ones.
+            self.assertGreaterEqual(kept().about["earlier"], played["games"])
             with self.assertRaisesRegex(ValueError, "past copying"):
                 train("copy", 1)
 

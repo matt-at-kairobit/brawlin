@@ -75,7 +75,7 @@ def main() -> int:
     worth.add_argument("--cards", default="data/cards.json")
     worth.add_argument("--out", default="data/value.pt")
     pupil = commands.add_parser("player", help="teach the large player")
-    pupil.add_argument("stage", choices=("copy", "improve"))
+    pupil.add_argument("stage", choices=("copy", "repair", "improve"))
     pupil.add_argument("--hours", type=float, default=1, help="with earlier runs of it")
     pupil.add_argument("--device", default="cpu", help="cuda:0 for the first GPU")
     pupil.add_argument("--actors", default="", help="for the games: cuda:0,cuda:1")

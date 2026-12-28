@@ -47,8 +47,8 @@ and the player judges the start of the next round. The new chance of an option i
 
     old chance x exp(50 x value)
 
-and options that were not tried count as average. The player learns these chances, and how the games
-end. The processes that play take over the newest player every five minutes.
+and options that were not tried count as average. The player learns these chances, each three times.
+How games end it learns [mostly from others](#how-games-end). The processes that play take over the newest player every five minutes.
 
 The 50 was measured. For 346 decisions of the trained player, every option was tried in 64 worlds.
 A few of them chose, and the others told how good that was (gain in reward, times 1,000):
@@ -64,16 +64,54 @@ The margins are about 3. Four worlds looked good enough, for the least work. The
 player had learned for an hour: see [below](#is-the-search-still-better-than-the-player). Now there
 are 16.
 
+## How games end
+
+A game teaches only one thing about this for each player in it, however many decisions it has. In
+the first long run, hundreds of decisions of the same few games said the same, three times each, and
+the network learned the games by heart ([measured](#does-it-learn-its-games-by-heart)). So now:
+
+- For every job of games with a search there are four of quick games without one: six players and two
+  trained ones. Only how these end is learned. In half of them one choice in ten is left to chance,
+  because a search also asks about positions that the player would avoid.
+- Only 8 decisions of each player in a game know how it ended, and each is used once. (Copying keeps
+  about 20, and learned nothing by heart.)
+- One job in eight is kept out, quick or not. Those games say how well the player judges what is new
+  to it. The choices of a search are still learned from them, but never how they ended.
+
+## Mending the judge
+
+    python -m brawlin player repair --hours 1 --device cuda:0 --actors cuda:0,cuda:1
+
+For a player that has learned games by heart. It plays only quick games, and learns from 16
+decisions of each player in them. How they end is new to the
+network, and as choices it learns those that it made before the repair, so that it goes on playing
+the same way. `player improve` goes on from there, with its hours counted from 0.
+
+Tried small, without a GPU: a player (3 layers of width 96) learned 40 games again and again for four
+minutes, and was then repaired for 12 minutes (477 steps of 128 decisions, with a faster rate and a
+shorter warm-up than normal). `surprise, places` in 60 new games:
+
+| | New games | Ahead of `trained`, 80 games |
+|---|---|---|
+| Before | 1.71 | |
+| After learning by heart (0.57 in its own 40 games) | 3.06 | -1.51 ± 0.32 |
+| Repaired | **1.74** | -1.20 ± 0.33 |
+
+It chose the same as before the repair in 92% of the decisions.
+
 ## Reading the progress
 
 | | |
 |---|---|
-| `agrees` | Copying: how often it would choose the same, in games it never learns from |
-| `explained` | Copying: how well it knows how a game ends, as for the value network |
+| `agrees` | Copying: how often it would choose the same, in games it never learns from. Repairing: the same as before the repair |
+| `explained` | In games it never learns from: how well it knows how a game ends, as for the value network |
 | `surprise, choices` | How far its chances are from those to learn; 0 is the same |
+| `surprise, places` | The same for how games end, in those it learns from |
+| `surprise, new games` | Repairing and improving: the same in games kept out. **If this goes up, or stays far above the line before, it learns by heart** |
 | `changed by search` | Improving: how often the search chose something else. It should go down |
 | `searcher ahead of trained` | Improving: places better in the same games, and the margin |
-| `player ahead of trained` | The same without a search: this is what has to go up |
+| `player ahead of trained` | The same without a search, also from quick games: this has to go up |
+| `searcher ahead of player` | Improving: what there is to learn from the search. Below 0, it harms |
 | `waiting for games` | The share of the time that the learning had nothing to do |
 
 Everything is saved in `data/player.pt` with each line. The same command goes on from there until
@@ -104,9 +142,8 @@ it finishes the turns, and may not know how to go on from what the player does.
 
     python -m brawlin judge data/player.pt data/player-copy.pt data/value.pt --device cuda:0,cuda:1
 
-Every game that it learns from gives hundreds of decisions with the same end, and each is used
-three times. So `surprise, places` in the training can fall because the network remembers the
-games. Then it judges new positions worse, and with them the search.
+If the network remembers the games that it learned from, `surprise, places` falls in the training
+while it judges new positions worse, and with them the search.
 
 The first file plays new games, with the seats and the search of the training. Then all files say
 how these will end:
@@ -116,6 +153,17 @@ how these will end:
 - `against the first` compares the others with the first one in the same games. If an older network
   is less surprised, training has made the judge worse.
 - `only the round` knows how often each place follows in each round of these games, and nothing else.
+
+The first long run did (160 new games):
+
+| Player | `surprise, places` | Explained |
+|---|---|---|
+| Before improving | **1.70** | **0.36** |
+| After 1.7 hours, 4 worlds | 1.87 | 0.33 |
+| After 2.7 hours, the last with 16 worlds | 2.10 | 0.26 |
+| Only the round | 1.92 | 0.11 |
+
+In the training it was 1.37 by then, and went on falling.
 
 ## Looking at its boards
 

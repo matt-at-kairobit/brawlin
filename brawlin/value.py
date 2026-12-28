@@ -243,6 +243,20 @@ class Judge:
 # How good it is
 
 
+def surprises(chances: np.ndarray, positions: Positions) -> np.ndarray:
+    """How surprising each place was: 0 if it was certain."""
+    true = chances[np.arange(len(positions)), positions.places - 1]
+    return -np.log(np.maximum(true, 1e-9))
+
+
+def margin(numbers: np.ndarray, games: np.ndarray) -> float:
+    """How far chance may have moved the mean. Decisions of one game share how it ended,
+    so it is the games that count, and not the decisions."""
+    _, of = np.unique(games, return_inverse=True)
+    sums = np.bincount(of, numbers - numbers.mean())
+    return float(1.96 * np.sqrt((sums**2).sum()) / len(numbers))
+
+
 def explained(guesses: np.ndarray, positions: Positions) -> dict[str, float]:
     """How much of the differences in reward these guesses explain, by round: 1 is all,
     and 0 is no better than always expecting the average."""

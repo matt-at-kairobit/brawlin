@@ -19,7 +19,7 @@ from .fast import Engine
 from .player import Player
 from .player_training import CAST, GAMES, Players, improving
 from .self_play import BETA, TRIES, Decisions, check_search
-from .value import PLACES, Judge, explained
+from .value import PLACES, Judge, explained, margin, surprises
 from .value_games import Positions
 
 FIRST_SEED = 1 << 35  # no training uses these games
@@ -73,7 +73,7 @@ def judged(
     ) as players:  # fmt: skip
         jobs = [
             players.pools[n // size % len(players.pools)].submit(
-                improving, seeds[n : n + size], CAST
+                improving, seeds[n : n + size], CAST, None
             )
             for n in range(0, games, size)
         ]
@@ -106,25 +106,16 @@ def compared(
     chances: Sequence[tuple[str, np.ndarray, np.ndarray]], positions: Positions
 ) -> list[Verdict]:
     """From the chances of each place, and the values."""
-    rows, found, first = np.arange(len(positions)), [], None
+    found, first = [], None
     for name, of_places, values in chances:
-        true = of_places[rows, positions.places - 1]
-        losses = -np.log(np.maximum(true, 1e-9))
+        losses = surprises(of_places, positions)
         first = losses if first is None else first
         found.append(Verdict(
-            name, float(losses.mean()), _margin(losses, positions.games),
-            float((losses - first).mean()), _margin(losses - first, positions.games),
+            name, float(losses.mean()), margin(losses, positions.games),
+            float((losses - first).mean()), margin(losses - first, positions.games),
             explained(values, positions),
         ))  # fmt: skip
     return found
-
-
-def _margin(numbers: np.ndarray, games: np.ndarray) -> float:
-    """How far chance may have moved the mean. Decisions of one game share how it ended,
-    so it is the games that count, and not the decisions."""
-    _, of = np.unique(games, return_inverse=True)
-    sums = np.bincount(of, numbers - numbers.mean())
-    return float(1.96 * np.sqrt((sums**2).sum()) / len(numbers))
 
 
 def report(result: tuple[Positions, list[Verdict]]) -> Iterator[str]:

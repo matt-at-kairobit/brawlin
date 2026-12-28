@@ -14,7 +14,7 @@ try:
 
     from brawlin import judging, self_play
     from brawlin.player import Player
-    from brawlin.value import Judge, Size, explained
+    from brawlin.value import Judge, Size, explained, margin
 except ImportError:
     torch = None
 
@@ -57,9 +57,9 @@ class JudgingTest(unittest.TestCase):
 
     def test_games_count_and_not_decisions(self):
         numbers, games = np.array([0.0, 1.0]), np.array([0, 1])
-        alone = judging._margin(numbers, games)
+        alone = margin(numbers, games)
         self.assertAlmostEqual(alone, 1.96 * 0.5 / 2**0.5)
-        many = judging._margin(np.repeat(numbers, 50), np.repeat(games, 50))
+        many = margin(np.repeat(numbers, 50), np.repeat(games, 50))
         self.assertAlmostEqual(many, alone)
 
     def test_games_that_all_end_the_same_explain_nothing(self):

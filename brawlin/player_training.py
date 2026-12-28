@@ -1,5 +1,5 @@
 """Teaches the large player: first to copy the trained one, then to choose as its own
-search does.
+search does. In between, it can mend how the player judges and leave how it plays.
 
     for now in train("copy", "data/cards.json", "data/player.pt", hours=1, ...):
         print(now)
@@ -14,9 +14,10 @@ import math
 import multiprocessing
 import os
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Iterator, Sequence
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -26,19 +27,29 @@ from . import catalog, self_play
 from .fast import Engine
 from .player import Player
 from .self_play import BETA, TRIES, Decisions, Match, best_kind
-from .value import DECAY, WARM_UP, Judge, Size, explained
+from .value import DECAY, WARM_UP, Judge, Size, explained, margin, surprises
+from .value_games import LOOSE
 
-STAGES = "copy", "improve"
-RATE = {"copy": 3e-4, "improve": 1e-4}
-FIRST_SEED = {"copy": 1 << 33, "improve": 1 << 34}  # games for checks count from 0
+STAGES = "copy", "repair", "improve"
+RATE = {"copy": 3e-4, "repair": 2e-4, "improve": 1e-4}
+# Games for checks count from 0, and judging.py from 4 << 33.
+FIRST_SEED = {"copy": 1 << 33, "improve": 2 << 33, "repair": 3 << 33}
 KEEP = 0.2  # of the decisions of a copied game
 CHECK_KEEP = 0.05
 CAST = ("searcher",) * 5 + ("player",) + ("trained",) * 2
+# How a game ends is one thing to learn for each player in it, however many decisions it
+# has. So most of that comes from many quick games, in which nobody searches.
+QUICK_CAST = ("player",) * 6 + ("trained",) * 2
+QUICK = 4  # quick jobs for each with a search
+EACH = 8  # decisions of a player in a game that know how it ended
+EACH_REPAIR = 16  # which has only quick games. Copying takes 20, and learns none by heart
+HELD = 8  # one job of so many is kept out, to see how the player judges new games
 BATCH = 1024
 POOL = 16  # batches that are shuffled together
 GAMES = 8  # in one job
-REUSE = {"copy": 1, "improve": 3}  # how often each decision is learned from
-LATER = 48  # jobs, before it comes again
+# How often each choice is learned from. How a game ended is used once.
+REUSE = {"copy": 1, "repair": 1, "improve": 3}
+LATER = 100  # jobs, before it comes again
 REPORT = 300  # seconds, at most, until it is saved and the games go on with it
 
 _file = None  # in each process that plays: the player's, and which version
@@ -59,14 +70,26 @@ def copying(seeds: Sequence[int], keep: float):
     return self_play.copying(seeds, keep)
 
 
-def improving(seeds: Sequence[int], cast: Sequence[str]):
+def improving(seeds: Sequence[int], cast: Sequence[str], each: int | None = EACH):
     """With the newest player."""
+    _renew()
+    return self_play.improving(seeds, cast, each)
+
+
+def quick(seeds: Sequence[int], loose: int, repair: bool):
+    """To mend how it judges, it goes on playing as it did at the start."""
+    if not repair:
+        _renew()
+    each = EACH_REPAIR if repair else EACH
+    return self_play.quick(seeds, QUICK_CAST, each, loose)
+
+
+def _renew() -> None:
     path, known, device = _file
     if (now := _version(path)) != known:
         engine = self_play._mind.engine
         self_play._nets["player"] = Player.load(path, engine, device)
         _file[1] = now
-    return self_play.improving(seeds, cast)
 
 
 class Players:
@@ -79,18 +102,22 @@ class Players:
         for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
             os.environ.setdefault(name, "1")
         self.stage, self.workers, self.next = stage, workers, first
-        networks = {"player": path} if stage == "improve" else {}
+        networks = {} if stage == "copy" else {"player": path}
         devices = list(devices)[:workers]
+        count = len(devices)
+        self.sizes = [workers // count + (n < workers % count) for n in range(count)]
         context = multiprocessing.get_context("spawn")
         self.pools = [
             ProcessPoolExecutor(
-                workers // len(devices) + (n < workers % len(devices)), context,
-                prepare, (cards, networks, device, tries, beta),
+                size, context, prepare, (cards, networks, device, tries, beta)
             )
-            for n, device in enumerate(devices)
-        ]  # fmt: skip
+            for size, device in zip(self.sizes, devices, strict=True)
+        ]
+        self.jobs: dict = {}  # that are not back: their pool and kind
         self.sent, self.waited, self.failed = 0, 0.0, 0
-        self.matches: list[Match] = []  # since the last report
+        # Since the last report:
+        self.matches: list[Match] = []
+        self.held: list[Decisions] = []  # never learned from
 
     def __enter__(self) -> "Players":
         return self
@@ -108,39 +135,79 @@ class Players:
         ]
         return Decisions.joined([part for job in jobs if (part := job.result()[0])])
 
-    def _send(self):
-        pool = self.pools[self.sent % len(self.pools)]
+    def _kind(self) -> str:
+        if self.stage == "copy":
+            return "copied"
+        turn = self.sent % (1 + QUICK) if self.stage == "improve" else 1 + self.sent % 2
+        return "searched" if turn == 0 else "loose" if turn % 2 else "quick"
+
+    def _send(self) -> None:
+        """To where there is least to do, as a game with a search takes much longer."""
+        busy = Counter(at for at, _ in self.jobs.values())
+        at = min(range(len(self.pools)), key=lambda n: busy[n] / self.sizes[n])
+        kind, pool = self._kind(), self.pools[at]
         seeds = range(self.next, self.next + GAMES)
         self.next += GAMES
         self.sent += 1
-        if self.stage == "copy":
-            return pool.submit(copying, seeds, KEEP)
-        return pool.submit(improving, seeds, CAST)
+        if kind == "copied":
+            job = pool.submit(copying, seeds, KEEP)
+        elif kind == "searched":
+            job = pool.submit(improving, seeds, CAST)
+        else:
+            loose = LOOSE * (kind == "loose")
+            job = pool.submit(quick, seeds, loose, self.stage == "repair")
+        self.jobs[job] = at, kind
+
+    def _back(self) -> tuple[Decisions | None, list[Match], str]:
+        """The next that is ready."""
+        # One more for each process, so that none has to wait.
+        while len(self.jobs) < 2 * self.workers:
+            self._send()
+        before = time.monotonic()
+        done, _ = wait(self.jobs, return_when=FIRST_COMPLETED)
+        self.waited += time.monotonic() - before
+        job = done.pop()
+        _, kind = self.jobs.pop(job)
+        return *job.result(), kind
+
+    def _to_learn(self, found: Decisions, kind: str, number: int) -> Decisions | None:
+        """What this job teaches. Of some, how the games ended is held back."""
+        if kind == "copied":
+            return found
+        only_ends = self.stage == "improve" and kind != "searched"
+        if only_ends:  # it did not search, so its choices are nothing new
+            found = replace(found, chances=np.zeros_like(found.chances))
+        if number % HELD:
+            return found
+        self.held.append(found.take(np.flatnonzero(found.positions.places)))
+        return None if only_ends else found.ending(False)
 
     def batches(self, size: int, pool: int) -> Iterator[Decisions]:
-        jobs, waiting, again = deque(), [], deque()
-        rng, arrived = np.random.default_rng(self.next), 0
+        waiting, again = [], deque()
+        rng, arrived, empty = np.random.default_rng(self.next), Counter(), 0
         while True:
             while sum(map(len, waiting)) < 2 * pool:
-                # One more for each process, so that none has to wait.
-                while len(jobs) < 2 * self.workers:
-                    jobs.append(self._send())
-                before = time.monotonic()
-                found, matches = jobs.popleft().result()
-                self.waited += time.monotonic() - before
+                found, matches, kind = self._back()
                 self.failed += sum(not match.standing for match in matches)
-                self.matches += matches
+                if kind != "loose":  # which says less about who is better
+                    self.matches += matches
                 if found is None:
-                    if self.failed > max(100, 8 * arrived):
-                        raise RuntimeError("the engine cannot finish these games")
+                    empty += 1
+                    if empty > 20 + arrived.total():
+                        raise RuntimeError("these games teach nothing, or do not finish")
                     continue
-                arrived += 1
+                found = self._to_learn(found, kind, arrived[kind])
+                arrived[kind] += 1
+                now = arrived.total()
+                if found is None:
+                    continue
                 waiting.append(found)
-                for turn in range(1, REUSE[self.stage]):
-                    again.append((arrived + turn * LATER, found))
+                if kind == "searched":
+                    for turn in range(1, REUSE[self.stage]):
+                        again.append((now + turn * LATER, found.ending(False)))
                 # Not in order when a decision comes more than twice.
-                due = [part for when, part in again if when <= arrived]
-                again = deque(one for one in again if one[0] > arrived)
+                due = [part for when, part in again if when <= now]
+                again = deque(one for one in again if one[0] > now)
                 waiting += due
             # Half of them go, the others are shuffled again with what comes next.
             decisions = Decisions.joined(waiting)
@@ -158,10 +225,10 @@ def agrees(player: Player, decisions: Decisions) -> float:
     """How often it would choose what is to be learned."""
     ends = np.cumsum(decisions.counts)[:-1]
     rows = np.split(decisions.options, ends)
-    wanted = np.split(decisions.chances, ends)
+    wanted, chosen = np.split(decisions.chances, ends), player.decide(decisions)
     same = [
         best_kind(options, one) == best_kind(options, other)
-        for options, one, other in zip(rows, wanted, player.decide(decisions), strict=True)
+        for options, one, other in zip(rows, wanted, chosen, strict=True)
     ]
     return float(np.mean(same))
 
@@ -171,7 +238,7 @@ def ahead(matches: Sequence[Match], side: str, other: str) -> tuple[float, float
     chance may have moved that."""
     found = []
     for match in matches:
-        if match.standing:
+        if match.standing and {side, other} <= set(match.sides):
             sides, places = np.array(match.sides), match.places
             found.append(places[sides == other].mean() - places[sides == side].mean())
     if len(found) < 2:
@@ -214,24 +281,27 @@ def train(
     it goes on."""
     self_play.check_search(tries, beta)
     if stage not in STAGES:
-        raise ValueError(f"the stages are {' and '.join(STAGES)}")
+        raise ValueError(f"the stages are {', '.join(STAGES)}")
     path, engine = Path(path), Engine(catalog.load(cards))
-    if stage == "improve" and not path.exists():
+    if stage != "copy" and not path.exists():
         raise ValueError(f"there is no {path} yet: let it copy first")
     player = _start(path, start, engine, size, device)
     about = player.about
     if about["stage"] != stage:
-        if about["stage"] == "improve":
+        if stage == "copy" and about["stage"]:
             raise ValueError("this player is past copying")
+        # So that it never sees the games of an earlier run of this stage again.
+        about["earlier"] = about.get("earlier", 0) + about["games"]
         about |= {"stage": stage, "steps": 0, "games": 0, "seconds": 0.0}
         player.steps = None
     whole = hours * 3600
     steps = torch.optim.AdamW(player.network.parameters(), 1e-4, weight_decay=DECAY)
     if player.steps:
         steps.load_state_dict(player.steps)
-    first = FIRST_SEED[stage] + about["games"]
-    actors = actors or [device]
-    with Players(stage, cards, path, workers, actors, first, tries, beta) as games:
+    first = FIRST_SEED[stage] + about.get("earlier", 0)
+    next, actors = first + about["games"], actors or [device]
+    players = Players(stage, cards, path, workers, actors, next, tries, beta)
+    with players as games:
         check = games.for_checks(check_games) if stage == "copy" else None
         if check:
             yield {"check decisions": len(check), **_checked(player, check)}
@@ -251,7 +321,7 @@ def train(
             about["seconds"] = already + time.monotonic() - before
             if time.monotonic() - began < report and about["seconds"] < whole:
                 continue
-            about["games"] = games.next - FIRST_SEED[stage]
+            about["games"] = games.next - first
             player.steps = steps.state_dict()
             player.save(path)
             spent = time.monotonic() - began
@@ -262,16 +332,20 @@ def train(
                 "waiting for games": round(games.waited / spent, 2),
             }  # fmt: skip
             for name in losses[0]:
-                now[f"surprise, {name}"] = round(
-                    float(np.mean([loss[name] for loss in losses])), 4
-                )
-            now |= _checked(player, check) if check else _played(games.matches)
+                known = [loss[name] for loss in losses if not math.isnan(loss[name])]
+                now[f"surprise, {name}"] = round(float(np.mean(known or math.nan)), 4)
+            if check:
+                now |= _checked(player, check)
+            else:
+                if games.held:
+                    now |= _new(player, Decisions.joined(games.held), stage)
+                now |= _played(games.matches)
             yield now
             # The time that checking takes does not count.
             moment = time.monotonic()
             before, already = moment, about["seconds"]
             losses, began = [], moment
-            games.waited, games.matches = 0.0, []
+            games.waited, games.matches, games.held = 0.0, [], []
 
 
 def _checked(player: Player, check: Decisions) -> dict:
@@ -282,6 +356,20 @@ def _checked(player: Player, check: Decisions) -> dict:
     }
 
 
+def _new(player: Player, held: Decisions, stage: str) -> dict:
+    """How it judges games that it did not learn from, and never will."""
+    positions = held.positions
+    losses = surprises(player.chances(positions), positions)
+    now = {
+        "surprise, new games": f"{losses.mean():.4f} +/- "
+        f"{margin(losses, positions.games):.3f}",
+        "explained": explained(player.values(positions), positions),
+    }
+    if stage == "repair":  # it should still play as it did
+        now["agrees"] = round(agrees(player, held), 3)
+    return now
+
+
 def _played(matches: Sequence[Match]) -> dict:
     """What the games to learn from say, with players as they were a while ago."""
     now = {}
@@ -289,7 +377,8 @@ def _played(matches: Sequence[Match]) -> dict:
     if looked:
         changed = sum(match.changed.get("searcher", 0) for match in matches)
         now["changed by search"] = round(changed / looked, 3)
-    for side in ("searcher", "player"):
-        if found := ahead(matches, side, "trained"):
-            now[f"{side} ahead of trained"] = "{:.2f} +/- {:.2f}".format(*found)
+    pairs = ("searcher", "trained"), ("player", "trained"), ("searcher", "player")
+    for side, other in pairs:
+        if found := ahead(matches, side, other):
+            now[f"{side} ahead of {other}"] = "{:.2f} +/- {:.2f}".format(*found)
     return now

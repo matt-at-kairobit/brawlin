@@ -107,11 +107,15 @@ class Player(Judge):
         return np.split(out, ends[:-1])
 
     def study(self, decisions: Decisions, steps: torch.optim.Optimizer) -> dict:
-        """One step. Returns how surprising the choices and the places were, and how much
-        of the first cannot be helped, as the choices are chances."""
+        """One step. Returns how surprising the choices and the places were; what cannot
+        be helped of the first, as the choices are chances, does not count. A decision
+        without chances teaches only its place, and one with place 0 only its choice."""
         self.network.train()
         steps.zero_grad(set_to_none=True)
         total = torch.zeros(3, device=self.device)
+        starts = np.cumsum(decisions.counts) - decisions.counts
+        chose = int((np.add.reduceat(decisions.chances, starts) > 0).sum())
+        ended = int((decisions.positions.places > 0).sum())
         sizes = decisions.positions.counts + decisions.counts
         for part in np.array_split(np.argsort(sizes), PARTS):
             if not len(part):
@@ -124,15 +128,20 @@ class Player(Judge):
                 scores, ends = self.network.decide(*inputs)
             logs = scores.log_softmax(-1).masked_fill(inputs[-1], 0.0)
             choices = -(wanted * logs).sum()
-            value = nn.functional.cross_entropy(ends, places, reduction="sum")
-            loss = (choices + VALUE * value) / len(decisions)
+            value = nn.functional.cross_entropy(
+                ends, places, ignore_index=-1, reduction="sum"
+            )
+            loss = choices / max(chose, 1) + VALUE * value / max(ended, 1)
             loss.backward()
             least = -torch.special.xlogy(wanted, wanted).sum()
             total += torch.stack([choices.detach(), value.detach(), least])
         nn.utils.clip_grad_norm_(self.network.parameters(), 1.0)
         steps.step()
-        choices, value, least = (total / len(decisions)).tolist()
-        return {"choices": choices - least, "places": value}
+        choices, value, least = total.tolist()
+        return {
+            "choices": (choices - least) / chose if chose else float("nan"),
+            "places": value / ended if ended else float("nan"),
+        }
 
 
 def _parts(order: np.ndarray) -> list[np.ndarray]:
