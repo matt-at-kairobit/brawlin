@@ -1,8 +1,8 @@
 """Log in to the community server and ask it for a Practice game.
 
-The operator's permission covers Practice mode only, so that is the only kind
-of game this module can ask for, and only the operator's own game server is
-accepted in the answer. It never creates accounts. See docs/login.md.
+Practice is the only kind of game the bot asks for; a private game is one that a
+person asked for, and group.py joins it. Only the operator's own game server is
+accepted in the answer. Accounts are never created. See docs/login.md.
 
 remember() signs in once with an email and password and links a random token to
 the account, like the game's "remember me". From then on log_in() needs only the
@@ -40,13 +40,13 @@ def remember(email: str, password: str, path: str | Path, url: str = URL) -> Non
     if Path(path).exists():
         raise LoginError(f"{path} already holds a login")
     body = {"TitleId": TITLE_ID, "Email": email, "Password": password}
-    account = _account(_post(url, "/Client/LoginWithEmailAddress", body))
+    account = _account(post(url, "/Client/LoginWithEmailAddress", body))
     token = secrets.token_hex(32).upper()
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(token + "\n", encoding="ascii")
     try:
         headers = {"X-Authorization": account.session_ticket}
-        _post(url, "/Client/LinkCustomID", {"CustomId": token}, headers)
+        post(url, "/Client/LinkCustomID", {"CustomId": token}, headers)
     except LoginError:
         Path(path).unlink()
         raise
@@ -59,7 +59,7 @@ def log_in(path: str | Path, url: str = URL) -> Account:
     except FileNotFoundError:
         raise LoginError(f"no login in {path}; run the login command first") from None
     body = {"TitleId": TITLE_ID, "CustomId": token, "CreateAccount": False}
-    return _account(_post(url, "/Client/LoginWithCustomID", body))
+    return _account(post(url, "/Client/LoginWithCustomID", body))
 
 
 def _account(data: dict) -> Account:
@@ -84,7 +84,7 @@ def request_practice(
         "PreferredRegions": ["WestUs"],
     }
     path = "/MultiplayerServer/RequestMultiplayerServer"
-    data = _post(url, path, body, {"X-EntityToken": account.entity_token})
+    data = post(url, path, body, {"X-EntityToken": account.entity_token})
     try:
         host, port = data["IPV4Address"], int(data["Ports"][0]["Num"])
     except (KeyError, IndexError, TypeError, ValueError):
@@ -99,7 +99,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a redirect would take the credentials somewhere else
 
 
-def _post(url: str, path: str, body: dict, headers: dict | None = None) -> dict:
+def post(url: str, path: str, body: dict, headers: dict | None = None) -> dict:
     """One request, never retried. Errors name the problem, not the credentials."""
     request = urllib.request.Request(
         url + path,

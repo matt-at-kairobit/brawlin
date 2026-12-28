@@ -61,6 +61,63 @@ its cookie is just `PvE`.
 address and port to `Connection.CreateServer`, which sets it as the connection
 data. In both local logs the address was `149.28.14.38:7777`.
 
+## Private games
+
+Traced on 2026-12-28 from the installed client (`GroupMenuPopupView`,
+`GroupSceneController`, `PlayFabManager`). The game calls a private lobby a **group**;
+the code people share is simply the group's name.
+
+| Step | Who | Call |
+|---|---|---|
+| 1 | host | `POST /CloudScript/ExecuteFunction`, `FunctionName` `CreateGroup`, `FunctionParameter` `{displayName, groupName}` |
+| 1 | guest | the same with `JoinGroup` |
+| 2 | all, every 5 s | `POST /Object/GetObjects` and `POST /Group/ListGroupMembers` for the group |
+| 3 | host presses Play | `POST /MultiplayerServer/RequestMultiplayerServer` (below) |
+| 4 | host | `POST /Object/SetObjects`: writes `serverIp` and `serverPort` on the group |
+| 5 | all | `POST /Group/AddMembers` with role `members` ("playing"), then connect over UDP as in Practice, each with their own session ticket |
+| 6 | leaving | `ExecuteFunction` `LeaveGroup` with `{groupId}` |
+
+- A group is the entity `{Id: <group id>, Type: "group"}`. Its objects are `hostId`,
+  `serverIp` and `serverPort`. A guest connects when the address or port differs from
+  what it first saw there.
+- The host is whoever's title player id equals `hostId`; only the host can press Play.
+- In the member list the role `members` means "playing", `admins` is skipped, and any
+  other role's name is shown as the player's name. A client that sees itself as playing
+  while in the lobby removes itself from `members` (`/Group/RemoveMembers`), which
+  makes it ready again.
+
+The server request is the one for Practice with two differences:
+
+- `SessionCookie` is `Group|TimerActive:True|FillWithBots:True`, each `True` or `False`
+  from the host's two switches.
+- `InitialPlayers` lists every ready player, not only the host.
+
+`captures/practice-lobby.pcapng` fits: seven bots as in Practice, but the turn timer is
+on (36 seconds in the first round), which Practice never has. The request itself is
+encrypted, so the cookie is read from the code, not seen on the wire.
+
+Not known: the exact form of the answers to `CreateGroup` and `JoinGroup` (the client
+reads the group's id and name from them), and whether the server checks
+`InitialPlayers`.
+
+### The bot as a guest
+
+`python -m brawlin play --group NAME` joins the group that a person made under that
+name ([`group.py`](../brawlin/group.py)), waits up to ten minutes for the host to press
+Play, plays one game and leaves the group, also after an error or Ctrl+C. `--name` is
+what the lobby shows (default `Bot`). It does what the guest's steps in the table say
+and nothing of the host's: it cannot make a group or start a game.
+
+- **Each game needs a new group.** A guest notices a game because the address in the
+  group changes, and this server gives every game the same address. The bot warns when
+  the group already has one. The game itself has the same limit.
+- Start the bot first and press Play once it is shown in the lobby: a game that started
+  before the bot's first look goes unnoticed for the same reason.
+- The host needs another account than the bot's.
+
+Tested only against a stand-in on this computer (`tests/test_group.py`), not yet on the
+server. The first real join has to show that the answer to `JoinGroup` is understood.
+
 ## What this means for BRAW-10
 
 - The bot uses an account the user makes. `python -m brawlin login` signs in once with
@@ -79,13 +136,16 @@ there, on these terms:
 - **Practice mode only** for now; multiplayer lobbies need to be arranged first.
 - Reasonable connection frequency and server load.
 
-The code keeps to them: `login.py` can only ask for Practice and only accepts the
-community server's address, `RandomBot` leaves if a second person is in the game
+On 2026-12-28 they agreed to private games with the bot (as told by the bot's owner;
+no further limits were named). Public games are still not covered.
+
+The code keeps to them: the bot only asks for Practice or joins a private game by name,
+and only accepts the community server's address, `RandomBot` leaves if a second person is in the game
 (Practice opponents are always `bot-1` to `bot-7`), and `python -m brawlin play`
 plays with three seconds between moves, about as fast as the person in our captures.
 `--people` makes it stay when there are people, for one game at a time. It is only for games that
-the administrator agreed to, and does not ask for such a game. `--pace` can go down to one
-second, which also needs their word first. It plays one game, or with `--games` up to 30, one after another with a minute
+the administrator agreed to, and does not ask for such a game; `--group` includes it.
+Private games are played at one move a second, which is also the least for `--pace`. It plays one game, or with `--games` up to 30, one after another with a minute
 between them. Logins are never retried. A lost game connection is
 rejoined at most three times per game, after 2, 10 and 30 seconds, and not at all if
 the server turns the bot away.

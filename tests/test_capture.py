@@ -36,6 +36,15 @@ RECORDINGS = sorted(
 CATALOG = ROOT / "data" / "cards.json"
 
 
+def least(path, count):
+    """How much a capture must hold, so that a check cannot pass on nothing.
+
+    Only a game that was given up before its first fight may hold less.
+    """
+    names = {event.message.name for event in session.load(path).events}
+    return count if "EnterBrawlPhase" in names or "Concede" not in names else 0
+
+
 def connections(path):
     """A capture's datagrams, split into one list per match."""
     matches, current = [], None
@@ -118,7 +127,7 @@ class CaptureTest(unittest.TestCase):
             loaded = session.load(path)
             server = [e for e in loaded.events if e.from_server]
             recording = session.Session(server, is_recording=True)
-            self.assertTrue(actions(loaded))
+            self.assertGreaterEqual(len(actions(loaded)), least(path, 1))
             derived, clicked = actions(recording), actions(loaded)
             self.assertEqual(len(derived), len(clicked))
             for found, real in zip(derived, clicked, strict=True):
@@ -153,7 +162,7 @@ class CaptureTest(unittest.TestCase):
                 if message.name != "Concede":
                     phases = (Phase.SHOP, Phase.HERO)
                     self.assertIn(state.phase, phases, message.name)
-            self.assertGreater(clicks["MoveCard"], 10)
+            self.assertGreaterEqual(clicks["MoveCard"], least(path, 11))
 
     @unittest.skipUnless(CATALOG.exists(), "no card catalog extracted")
     def test_every_real_move_is_on_the_legal_list(self):
@@ -179,7 +188,7 @@ class CaptureTest(unittest.TestCase):
                 legal = {c for m in legal_moves(state, cards) for c in m.commands}
                 self.assertIn(rebuild(message), legal, message)
                 checked += 1
-            self.assertGreater(checked, 25)  # one capture stops in round 6
+            self.assertGreaterEqual(checked, least(path, 26))  # one stops in round 6
 
     def test_gold_ledger_balances(self):
         """Gold changes match card costs and never overdraw."""
@@ -236,7 +245,7 @@ class JournalAgainstCaptureTest(unittest.TestCase):
                     expected = journal.plain(journal.snapshot(rebuilt))
                     self.assertEqual(record["state"], expected)
                     count += 1
-                self.assertGreater(count, 4)
+                self.assertGreaterEqual(count, least(path, 5))
 
                 def comparable(events):
                     return [
@@ -341,7 +350,7 @@ class ClientAgainstCaptureTest(unittest.TestCase):
                         continue
                     self.assertTrue(built == command.payload)  # never print a token
             self.assertEqual(requests, len(connections(path)))
-            self.assertGreater(snapshots, 1000)
+            self.assertGreaterEqual(snapshots, least(path, 1001))
 
     def test_whole_game_through_a_bad_network(self):
         for match in (match for path in CAPTURES for match in connections(path)):

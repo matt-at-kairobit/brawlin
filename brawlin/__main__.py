@@ -10,7 +10,7 @@ import logging
 import sys
 from pathlib import Path
 
-from . import catalog, harness, league, login, session, stats
+from . import catalog, group, harness, league, login, session, stats
 from .bot import BOTS, NotPractice, Stuck
 from .client import GameClient
 from .fast import NotBuilt
@@ -19,7 +19,7 @@ from .journal import Journal
 
 ACCOUNT = "data/bot-account.txt"
 PACE = 3.0  # seconds between moves, about as fast as a person in our captures
-FASTEST = 1.0  # and what a game with a turn timer needs
+FASTEST = 1.0  # what a game with a turn timer needs, and private games use
 PAUSE = 2.0  # before the first move, in case the last fight is still being shown
 
 
@@ -42,12 +42,18 @@ def main() -> int:
     )  # fmt: skip
     play.add_argument(
         "--pace", type=float, default=None, metavar="SECONDS",
-        help=f"between moves without a turn timer (default {PACE:g}, least {FASTEST:g})",
+        help=f"between moves without a turn timer (default {PACE:g}, with --group "
+        f"{FASTEST:g}, least {FASTEST:g})",
     )  # fmt: skip
     play.add_argument(
         "--people", action="store_true",
         help="go on if other people are in the game: only if the operator agreed to it",
     )
+    play.add_argument(
+        "--group", metavar="NAME",
+        help="join the private game that someone hosts under this name, not Practice",
+    )  # fmt: skip
+    play.add_argument("--name", default="Bot", help="for --group: shown in its lobby")
     play.add_argument("--label", default="", help="a name for this version in stats")
     play.add_argument("--player", default="data/player.pt", help="for --strategy player")
     play.add_argument("--placer", help="for it too: places its characters, not the rules")
@@ -268,12 +274,17 @@ def _play(args: argparse.Namespace) -> int:
     if not Path(args.cards).exists():
         print("No card catalog; run the catalog command first.", file=sys.stderr)
         return 1
-    pace = PACE if args.pace is None else args.pace
+    usual = PACE if args.group is None else FASTEST
+    pace = usual if args.pace is None else args.pace
     if args.pace is not None and not FASTEST <= pace <= 60:
         print(f"--pace must be from {FASTEST:g} to 60 seconds.", file=sys.stderr)
         return 1
-    if args.people and args.games > 1:
-        print("With --people, play one game at a time.", file=sys.stderr)
+    if args.group is not None and not args.group.strip():
+        print("--group needs the name of the group.", file=sys.stderr)
+        return 1
+    people = args.people or args.group is not None
+    if people and args.games > 1:
+        print("With other people, play one game at a time.", file=sys.stderr)
         return 1
     cards = catalog.load(args.cards)
     bot = BOTS[args.strategy]
@@ -293,12 +304,18 @@ def _play(args: argparse.Namespace) -> int:
 
     def one_game() -> int:
         account = login.log_in(args.account)
-        host, port = login.request_practice(account)
+        if args.group is None:
+            return in_game(account, *login.request_practice(account))
+        with group.joined(account, args.group, args.name) as lobby:
+            print("In the group. Waiting for the host to start the game.")
+            return in_game(account, *group.wait(lobby))
+
+    def in_game(account: login.Account, host: str, port: int) -> int:
         with Journal.create(args.logs, cards, **about) as journal:
             print(f"Logging to {journal.path}")
             ticket = account.session_ticket
             with GameClient(host, port, ticket, journal=journal) as game:
-                options = {"pace": pace, "pause": PAUSE, "people": args.people}
+                options = {"pace": pace, "pause": PAUSE, "people": people}
                 placement = bot(game, cards, **options).play()
         print(f"Finished in place {placement}")
         return placement
