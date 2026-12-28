@@ -154,6 +154,7 @@ class SelfPlayTest(unittest.TestCase):
         self.addCleanup(self_play.prepare, CARDS, {}, "cpu")
         self_play.prepare(CARDS, {}, "cpu", 7, 3.0)
         self_play._nets["player"] = self.stand
+        self.assertNotEqual(7, self_play.TRIES)
         seen, ends, improved = set(), self_play._search.ends, self_play.improved
 
         def counted(turn, shop, worlds, tried):
@@ -313,11 +314,14 @@ class PlayerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "player.pt"
 
-            def train(stage, seconds):
+            def train(stage, seconds, **search):
                 return list(player_training.train(
                     stage, CARDS, path, seconds / 3600, 2, size=Size(16, 1, 2),
-                    batch=64, pool=128, check_games=2, report=1,
+                    batch=64, pool=128, check_games=2, report=1, **search,
                 ))  # fmt: skip
+
+            def kept():
+                return Player.load(path, self.engine)
 
             with self.assertRaisesRegex(ValueError, "let it copy first"):
                 train("improve", 1)
@@ -328,11 +332,20 @@ class PlayerTest(unittest.TestCase):
             about = Player.load(path, self.engine).about
             self.assertGreater(about["steps"], copied[-1]["steps"])
             with mock.patch.object(player_training, "GAMES", 1):
-                improved = train("improve", 1)
+                improved = train("improve", 1, tries=2)
+                before = kept()
+                # It goes on with another search, and forgets nothing.
+                more = train("improve", before.about["seconds"] + 1, tries=3, beta=9.0)
             self.assertIn("changed by search", improved[0])
-            about = Player.load(path, self.engine).about
-            self.assertEqual(about["stage"], "improve")
-            self.assertEqual(about["steps"], improved[-1]["steps"])
+            self.assertEqual(before.about["stage"], "improve")
+            self.assertEqual(before.about["steps"], improved[-1]["steps"])
+            self.assertGreater(more[0]["steps"], before.about["steps"])
+            self.assertGreater(more[0]["games"], before.about["games"])
+            self.assertGreater(kept().about["seconds"], before.about["seconds"] + 1)
+            taken = [p.steps["state"][0]["step"].item() for p in (before, kept())]
+            self.assertEqual(taken, [improved[-1]["steps"], more[-1]["steps"]])
+            with self.assertRaisesRegex(ValueError, "at least one world"):
+                train("improve", 1, tries=0)
             with self.assertRaisesRegex(ValueError, "past copying"):
                 train("copy", 1)
 

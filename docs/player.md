@@ -42,7 +42,7 @@ Eight seats in every game:
 | 2 | The trained player | The measure for both |
 
 A search tries the likeliest options, six at most, and one of the others by chance, each in the
-same 4 worlds. The turn is finished by the small network in the engine, a rival's board follows,
+same 16 worlds. The turn is finished by the small network in the engine, a rival's board follows,
 and the player judges the start of the next round. The new chance of an option is
 
     old chance x exp(50 x value)
@@ -60,7 +60,9 @@ A few of them chose, and the others told how good that was (gain in reward, time
 | x 50 | 5.6 | 6.2 | 7.3 |
 | x 200 | 5.3 | 7.8 | 8.4 |
 
-The margins are about 3. Four worlds are almost as good as eight for half the work.
+The margins are about 3. Four worlds looked good enough, for the least work. They were, until the
+player had learned for an hour: see [below](#is-the-search-still-better-than-the-player). Now there
+are 16.
 
 ## Reading the progress
 
@@ -81,11 +83,22 @@ Everything is saved in `data/player.pt` with each line. The same command goes on
 
     python -m brawlin duel searcher player --games 200 --device cuda:0 --tries 16 --beta 50
 
-`--tries` is the number of worlds for each option and `--beta` how much a better value counts;
-without them they are as in training. In the first long run the seats with a search fell behind
-the one without after an hour (1.26 against 1.75 places ahead of `trained`). If more worlds put the
-search ahead again, luck in the four worlds was the problem. If not, it is more likely that the small
-network, which finishes the turns, does not know how to go on from what the player does.
+`--tries` is the number of worlds for each option and `--beta` how much a better value counts.
+`player improve` takes both too, also when it goes on with a player.
+
+In the first long run, with 4 worlds, the seats with a search fell behind the one without after an
+hour (1.26 against 1.75 places ahead of `trained`), and the player stopped getting better at about
+1.6. So the search played against the player of that time, 200 games each:
+
+| Worlds | Beta | Search ahead of the player |
+|---|---|---|
+| 4 | 50 | -0.54 ± 0.19 |
+| 4 | 15 | -0.13 ± 0.21 |
+| 16 | 50 | **+0.20 ± 0.19** |
+
+With 4 worlds, luck decided too often. The player averages that out over many decisions, which is
+how it got past its own search. If it stops again with 16, the next suspect is the small network:
+it finishes the turns, and may not know how to go on from what the player does.
 
 ## Looking at its boards
 

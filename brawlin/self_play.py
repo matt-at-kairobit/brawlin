@@ -40,7 +40,7 @@ WORLDS = 16
 # For the search of `searcher`, which gives a chance to every option.
 TRIED = 6  # options, the likeliest
 LIKELY = 0.02  # none less likely, but for one by chance
-TRIES = 4  # worlds
+TRIES = 16  # worlds: with 4, luck decides too much once the player is good
 BETA = 50.0  # how much a better value counts: measured, see docs/player.md
 SEARCHED = 0.5  # of the decisions; for the others it plays without
 
@@ -142,6 +142,11 @@ def prepare(
         from .player import Player
 
         _nets["player"] = Player.load(path, engine, device)
+
+
+def check_search(tries: int, beta: float) -> None:
+    if tries < 1 or beta < 0:
+        raise ValueError("a search needs at least one world, and a beta of 0 or more")
 
 
 def best_kind(options: np.ndarray, chances: np.ndarray) -> int:

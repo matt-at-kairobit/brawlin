@@ -81,6 +81,8 @@ def main() -> int:
     pupil.add_argument("--actors", default="", help="for the games: cuda:0,cuda:1")
     pupil.add_argument("--workers", type=int, default=league.WORKERS)
     pupil.add_argument("--batch", type=int, default=1024)
+    pupil.add_argument("--tries", type=int, help="worlds for each option, to improve")
+    pupil.add_argument("--beta", type=float, help="how much their values count")
     pupil.add_argument("--check-games", type=int, default=400)
     pupil.add_argument("--cards", default="data/cards.json")
     pupil.add_argument("--start", default="data/value.pt", help="a value network")
@@ -328,7 +330,7 @@ def _player(args: argparse.Namespace) -> int:
         for now in player_training.train(
             args.stage, args.cards, args.out, args.hours, args.workers, args.device,
             [name for name in args.actors.split(",") if name], args.start,
-            batch=args.batch, check_games=args.check_games,
+            batch=args.batch, check_games=args.check_games, **_search(args),
         ):  # fmt: skip
             print(", ".join(f"{k} {_short(v)}" for k, v in now.items()), flush=True)
     except (ImportError, OSError, NotBuilt, ValueError, RuntimeError) as error:
@@ -339,16 +341,20 @@ def _player(args: argparse.Namespace) -> int:
     return 0
 
 
+def _search(args: argparse.Namespace) -> dict:
+    """The settings of a search that were given."""
+    given = {"tries": args.tries, "beta": args.beta}
+    return {name: value for name, value in given.items() if value is not None}
+
+
 def _duel(args: argparse.Namespace) -> int:
     try:
         from . import duel
 
-        given = {"tries": args.tries, "beta": args.beta}
-        given = {name: value for name, value in given.items() if value is not None}
         for now in duel.duel(
             args.one, args.other, args.games, args.cards,
             {"network": args.network, "player": args.player},
-            args.device, args.workers, args.first, **given,
+            args.device, args.workers, args.first, **_search(args),
         ):  # fmt: skip
             line = ", ".join(f"{name} {_short(value)}" for name, value in now.items())
             print(f"{args.one} against {args.other}: {line}", flush=True)

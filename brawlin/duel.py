@@ -66,8 +66,7 @@ def duel(
     """Tells after every job how far `one` is ahead so far. `networks` has files for
     "network" and "player"; those that nobody needs are not read. A searcher tries each
     option in `tries` worlds, and `beta` is how much a better value counts."""
-    if tries < 1 or beta < 0:
-        raise ValueError("a search needs at least one world, and a beta of 0 or more")
+    self_play.check_search(tries, beta)
     if one == other or not {one, other} <= set(SIDES):
         raise ValueError(f"two different sides of {', '.join(SIDES)}")
     needed = {NEEDS[side] for side in (one, other) if side in NEEDS}

@@ -25,7 +25,7 @@ import torch
 from . import catalog, self_play
 from .fast import Engine
 from .player import Player
-from .self_play import Decisions, Match, best_kind
+from .self_play import BETA, TRIES, Decisions, Match, best_kind
 from .value import DECAY, WARM_UP, Judge, Size, explained
 
 STAGES = "copy", "improve"
@@ -44,9 +44,9 @@ REPORT = 300  # seconds, at most, until it is saved and the games go on with it
 _file = None  # in each process that plays: the player's, and which version
 
 
-def prepare(cards, networks: dict, device: str) -> None:
+def prepare(cards, networks: dict, device: str, tries: int, beta: float) -> None:
     global _file
-    self_play.prepare(cards, networks, device)
+    self_play.prepare(cards, networks, device, tries, beta)
     path = networks.get("player")
     _file = [path, _version(path), device] if path else None
 
@@ -73,8 +73,9 @@ class Players:
     """New decisions without end, well shuffled."""
 
     def __init__(
-        self, stage: str, cards, path, workers: int, devices: Sequence[str], first: int
-    ):
+        self, stage: str, cards, path, workers: int, devices: Sequence[str], first: int,
+        tries: int = TRIES, beta: float = BETA,
+    ):  # fmt: skip
         for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
             os.environ.setdefault(name, "1")
         self.stage, self.workers, self.next = stage, workers, first
@@ -84,7 +85,7 @@ class Players:
         self.pools = [
             ProcessPoolExecutor(
                 workers // len(devices) + (n < workers % len(devices)), context,
-                prepare, (cards, networks, device),
+                prepare, (cards, networks, device, tries, beta),
             )
             for n, device in enumerate(devices)
         ]  # fmt: skip
@@ -203,10 +204,15 @@ def train(
     pool: int | None = None,
     check_games: int = 400,
     report: float = REPORT,
+    tries: int = TRIES,
+    beta: float = BETA,
 ) -> Iterator[dict]:
     """Learn until this stage has taken so long in all, and go on from the file if there
     is one. A new player starts with the value network of `start`, if given. The games
-    are played on `actors`, or else on `device`."""
+    are played on `actors`, or else on `device`. To improve, the search tries each option
+    in `tries` worlds, and `beta` is how much a better value counts. Both may change when
+    it goes on."""
+    self_play.check_search(tries, beta)
     if stage not in STAGES:
         raise ValueError(f"the stages are {' and '.join(STAGES)}")
     path, engine = Path(path), Engine(catalog.load(cards))
@@ -224,7 +230,8 @@ def train(
     if player.steps:
         steps.load_state_dict(player.steps)
     first = FIRST_SEED[stage] + about["games"]
-    with Players(stage, cards, path, workers, actors or [device], first) as games:
+    actors = actors or [device]
+    with Players(stage, cards, path, workers, actors, first, tries, beta) as games:
         check = games.for_checks(check_games) if stage == "copy" else None
         if check:
             yield {"check decisions": len(check), **_checked(player, check)}
