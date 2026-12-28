@@ -971,7 +971,7 @@ impl<'a> Shop<'a> {
                 health: item.health + item.brawl.1,
             });
         let (spells, hand) = (self.spells.clone(), hand.collect());
-        let ours = Side::new(
+        let mut ours = Side::new(
             self.cards,
             self.level,
             self.hero,
@@ -979,6 +979,7 @@ impl<'a> Shop<'a> {
             spells,
             hand,
         );
+        ours.monsters = self.run.monster_attack;
         (ours, found)
     }
 

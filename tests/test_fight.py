@@ -3,7 +3,7 @@ import unittest
 
 from brawlin import catalog
 from brawlin.fight import Cards, Fight, Fighter, Side, near, unknown
-from brawlin.replay import recorded, replay
+from brawlin.replay import recorded, replay_game
 from brawlin.session import load
 from tests.test_capture import CATALOG as CARDS
 from tests.test_capture import RECORDINGS
@@ -42,6 +42,7 @@ ALL = [
     params(37, "Cupid", 5, 1, 10, "In love.", keywords=["Flying", "Ranged"]),
     params(38, "Burn Beard", 6, 4, 20, "Attack is health.", tribes=["Treant"]),
     params(39, "The Round Table", 6, 0, 0, "Raise the lower.", "Treasure"),
+    params(29, "Bat", 2, 3, 3, tribes=["Monster"]),
     params(30, "Hermes' Sandals", 2, 0, 0, "Go first.", "Treasure"),
     params(31, "Orb", 3, 0, 0, "Your characters have +1/+1.", "Treasure"),
     params(32, "Mimic", 6, 0, 0, "Double.", "Treasure"),
@@ -305,6 +306,25 @@ class AbilitiesTest(unittest.TestCase):
         self.assertEqual(unknown(side(fighter("Romeo", 0), fighter("Mim", 4))), set())
 
 
+class ChupacabraTest(unittest.TestCase):
+    def test_summoned_monsters_have_what_it_gave_before(self):
+        ours = side(fighter("Soldier", 0))
+        ours.monsters, ours.spoils.monsters = 7, 1  # in earlier fights, and in this one
+        fight = Watched(ours, side(fighter("Wall", 0)))
+        bat = fight.summon(ours, NAMES["Bat", False], 1)
+        cat = fight.summon(ours, NAMES["Cat", False], 2)
+        copy = fight.summon(ours, NAMES["Bat", False], 3, (10, 4))
+        self.assertEqual([f.attack for f in (bat, cat, copy)], [11, 1, 18])
+        self.assertEqual((bat.health, bat.gained), (3, (0, 0)))
+
+    def test_but_not_what_another_turns_into(self):
+        ours = side(fighter("Soldier", 0))
+        ours.monsters = 7
+        fight = Watched(ours, side(fighter("Wall", 0)))
+        bat = fight.transform(ours.fighters[0], NAMES["Bat", False])
+        self.assertEqual(bat.attack, 3)
+
+
 class EchowoodTest(unittest.TestCase):
     def test_gains_what_others_do(self):
         ours = side(fighter("Soldier", 0), fighter("Echowood", 5))
@@ -392,8 +412,8 @@ class RecordedFightsTest(unittest.TestCase):
         known = Cards(cards)
         total = same = 0
         for path in RECORDINGS:
-            for fight in recorded(e.message for e in load(path).events if e.from_server):
-                report = replay(fight, cards, known)
+            fights = recorded(e.message for e in load(path).events if e.from_server)
+            for _, report in replay_game(fights, cards, known):
                 if not report.unknown:
                     total += 1
                     same += report.problem is None

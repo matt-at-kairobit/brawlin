@@ -123,6 +123,7 @@ class Side:
     spells: list[CardParams] = field(default_factory=list)
     hero: CardParams | None = None
     hand: list[Fighter] = field(default_factory=list)  # only Time Flies matters
+    monsters: int = 0  # attack The Chupacabra gave to all Monsters before this fight
 
     def __post_init__(self):
         self.board: dict[int, Fighter] = {f.slot: f for f in self.fighters}
@@ -367,6 +368,8 @@ class Fight:
         side.board[free] = new
         side.summoned += 1
         self.joined(new)
+        if new.is_a("Monster") and (more := side.monsters + side.spoils.monsters):
+            self.give(new, more, 0)  # also those that come back
         self.refresh()
         abilities.summoned(self, new)
         return new

@@ -542,8 +542,9 @@ class Shop:
         fighters = [self._fighter(item) for item in self.zone(Zone.CHARACTER).values()]
         hand = [self._fighter(i) for i in self.ours() if i.zone == Zone.HAND]
         side = Side(
-            fighters, self.level, side.treasures, list(self.spells), self.hero, hand
-        )
+            fighters, self.level, side.treasures, list(self.spells), self.hero, hand,
+            self.run.monster_attack,
+        )  # fmt: skip
         for fighter in fighters:
             extra = shop_cards.bonus(self, side, fighter)
             fighter.attack += extra[0]

@@ -197,7 +197,7 @@ class Engine:
         """Boards as a row of numbers, for `Reader::side` in lib.rs."""
         number, row = self._numbers, []
         for side in sides:
-            row += [side.level, number[side.hero.uuid] if side.hero else -1]
+            row += [side.level, number[side.hero.uuid] if side.hero else -1, side.monsters]
             for cards in (side.treasures, side.spells):
                 row += [len(cards), *(number[card.uuid] for card in cards)]
             row.append(len(side.hand))

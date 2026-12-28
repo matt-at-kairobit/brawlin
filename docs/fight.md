@@ -22,7 +22,7 @@ the end the same winner and damage.
 | 1,413 recorded fights | |
 |---|---|
 | Fights with only cards the engine knows | 1,168 |
-| of those, the same from beginning to end | 1,088 (93%) |
+| of those, the same from beginning to end | 1,095 (94%) |
 | Attacks before the first difference | 95% |
 
 Left to chance, 200 times per fight and with nothing taken from the recording but the
@@ -67,6 +67,11 @@ rules were worked out from these same recordings, so expect slightly less on new
 - Whether prevented damage sets off Cupid was never recorded. That it does not is a guess.
 
 **Cards that need a word**
+- **The Chupacabra** gives Monsters everywhere attack for good, and that includes those
+  summoned in this fight and in later ones, copies too. What another character turns into
+  gets none. The server does not show how much it is: `Side.monsters` has it. For
+  recorded fights, `replay_game` counts it from our earlier fights of the same game; what
+  an opponent has stays unknown.
 - **Echowood** gains what any other character of its side gains in the fight, twice if
   upgraded: also constant bonuses, such as those that a summoned character finds on the
   board, and the health that Burn Beard makes of attack. Two of them feed each other, but

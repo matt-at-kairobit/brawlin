@@ -368,6 +368,7 @@ def replay_fight(
 ) -> list[str] | None:
     """What the engines get wrong from the end of one turn to the start of the next,
     with the recorded fight in between. None if the fight itself comes out wrong."""
+    fight.monsters = shop.run.monster_attack, 0
     report, game = play_again(fight, shop.stock.catalog, cards)
     if report.problem or report.unknown:
         return None

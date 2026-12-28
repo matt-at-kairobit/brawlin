@@ -24,6 +24,7 @@ class Recorded:
     players: list  # we come first
     cards: list[Card]  # both sides as the fight starts
     events: list[Message]  # what happened, up to BrawlComplete
+    monsters: tuple[int, int] = (0, 0)  # Side.monsters, which the server never shows
 
     def side(self, index: int, catalog: dict[int, CardParams]) -> Side:
         player = self.players[index]
@@ -44,7 +45,8 @@ class Recorded:
             and catalog[e["card"].template].name == "Time Flies"
         ]
         treasures, spells = of(Zone.TREASURE), of(Zone.SPELL)
-        return Side(fighters, player.level, treasures, spells, hero, jumped)
+        given = self.monsters[index]
+        return Side(fighters, player.level, treasures, spells, hero, jumped, given)
 
     @property
     def end(self) -> Result:
@@ -307,6 +309,19 @@ class Replay(Fight):
 
 def replay(fight: Recorded, catalog: dict[int, CardParams], cards: Cards) -> Report:
     return play_again(fight, catalog, cards)[0]
+
+
+def replay_game(
+    fights: Iterable[Recorded], catalog: dict[int, CardParams], cards: Cards
+) -> Iterator[tuple[Recorded, Report]]:
+    """All fights of a game in order. What our Chupacabra did in one counts in the next;
+    what the others' did stays unknown."""
+    ours = 0
+    for fight in fights:
+        fight.monsters = ours, 0
+        report, game = play_again(fight, catalog, cards)
+        ours += game.sides[0].spoils.monsters
+        yield fight, report
 
 
 def play_again(

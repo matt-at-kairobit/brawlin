@@ -115,6 +115,8 @@ pub struct Side {
     /// How many died, also those who came back.
     pub fallen: i64,
     pub spoils: Spoils,
+    /// Attack that The Chupacabra gave to all Monsters before this fight.
+    pub monsters: i64,
     pub summoned: i64,
     /// Where and who attacked last.
     pub last: (i64, usize),
@@ -172,6 +174,7 @@ impl Side {
             dead: vec![],
             fallen: 0,
             spoils: Spoils::default(),
+            monsters: 0,
             summoned: 0,
             last: (-1, NOBODY),
             angels: (false, false),
@@ -641,6 +644,10 @@ impl<'a> Fight<'a> {
         owner.board[free] = new;
         owner.summoned += 1;
         self.add(card, side, free, stats, new, false);
+        let more = self.sides[side].monsters + self.sides[side].spoils.monsters;
+        if more > 0 && self.is_a(new, tribe::MONSTER) {
+            self.give(new, more, 0, false); // also those that come back
+        }
         self.refresh();
         self.summoned(new);
         Some(new)

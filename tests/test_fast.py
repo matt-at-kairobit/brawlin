@@ -5,7 +5,7 @@ from unittest import mock
 from brawlin import catalog
 from brawlin.fast import LIBRARY, Engine, Luck, NotBuilt, SameLuck, ended, table
 from brawlin.fight import Cards, Fighter, Side
-from brawlin.replay import Replay, _Different, recorded
+from brawlin.replay import Replay, _Different, recorded, replay_game
 from brawlin.session import load
 from tests.test_capture import CATALOG as CARDS
 from tests.test_capture import RECORDINGS
@@ -132,7 +132,9 @@ class RealCardsTest(unittest.TestCase):
         treasures = rng.choices(self.kinds["Treasure"], k=rng.randint(0, 3))
         spells = rng.choices(self.kinds["Spell"], k=rng.randint(0, 2))
         hero = rng.choice(self.kinds["Hero"])
-        return Side(fighters, rng.randint(2, 6), treasures, spells, hero)
+        monsters = rng.choice((0, 0, 7))
+        level = rng.randint(2, 6)
+        return Side(fighters, level, treasures, spells, hero, monsters=monsters)
 
     def test_made_up_fights_are_the_same(self):
         for seed in range(1500):
@@ -163,7 +165,7 @@ class RealCardsTest(unittest.TestCase):
         same = 0
         for path in RECORDINGS[::6]:
             messages = (e.message for e in load(path).events if e.from_server)
-            for fight in recorded(messages):
+            for fight, _ in replay_game(recorded(messages), self.catalog, self.cards):
                 again = Logged(fight, self.catalog, self.cards, False)
                 try:
                     result = again.run()
