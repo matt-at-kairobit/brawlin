@@ -61,6 +61,21 @@ class WinnersTest(unittest.TestCase):
         self.assertEqual(slots, sorted(set(slots)))
         self.assertTrue(set(slots) <= set(range(1, 8)))
 
+    def test_the_boards_of_a_hero(self):
+        self_play.prepare(CARDS, {}, "cpu")
+        found, failed = boards.play(range(4), "trained", "trained", "Peter Pants")
+        self.assertEqual((len(found), failed), (4, 0))
+        self.assertEqual({board.hero for board in found}, {"Peter Pants"})
+        self.assertLessEqual(max(board.level for board in found), 3)
+        self.assertGreater(len({board.place for board in found}), 1)
+        lines = list(boards.of_hero(found, show=2))
+        self.assertTrue(lines[0].startswith("Peter Pants: place "))
+        best = min(board.place for board in found)
+        self.assertIn(f"  place {best}:", lines)
+        self.assertEqual(sum("(game " in line for line in lines), 2)
+        with self.assertRaisesRegex(ValueError, "no such hero: Peter Pan"):
+            boards.play([0], "trained", "trained", "Peter Pan")
+
     def test_games_in_other_processes(self):
         found, failed = boards.winners("critic", 3, CARDS, {}, "trained", workers=2)
         self.assertEqual(([board.seed for board in found], failed), ([0, 1, 2], 0))

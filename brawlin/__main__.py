@@ -1,7 +1,7 @@
 """python -m brawlin <command>
 
 catalog <sharedassets1.assets> | log <capture, recording or bot log>
-login | play | stats | league | learn | train | value | player | duel | boards | judge
+login | play | stats | league | learn | train | value | player | duel | boards | builds | judge
 """
 
 import argparse
@@ -115,7 +115,7 @@ def main() -> int:
     pupil.add_argument("--finisher", help=finishes)
     pupil.add_argument(
         "--themes", type=float, default=0.0, metavar="SHARE",
-        help="of the games, in which some players get another board on the way: 0.3",
+        help="of the games, in which some players get another board or go for a build: 0.5",
     )  # fmt: skip
     short = commands.add_parser("finisher", help="copy a player into a small network")
     short.add_argument("--hours", type=float, default=0.5)
@@ -166,6 +166,7 @@ def main() -> int:
     look = commands.add_parser("boards", help="the boards that win")
     look.add_argument("side", nargs="?", default="player", help=sides)
     look.add_argument("--against", help="on four of the eight seats")
+    look.add_argument("--hero", default="", help="only boards with it, won or not")
     look.add_argument("--games", type=int, default=200)
     look.add_argument("--show", type=int, default=5, help="boards to show in full")
     look.add_argument("--first", type=int, default=0, help="for games not played before")
@@ -178,6 +179,20 @@ def main() -> int:
     look.add_argument("--placer", help=f"for the player: {places}")
     look.add_argument("--champion-placer", help="the same for the champion")
     look.add_argument("--finisher", help=finishes)
+    plan = commands.add_parser(
+        "builds", help="how far someone gets who goes for one build, offline"
+    )
+    plan.add_argument("builds", nargs="*", help="like dwarves or treants; all if none")
+    plan.add_argument("--games", type=int, default=200, help="for each build and way")
+    plan.add_argument("--first", type=int, default=0, help="for games not played before")
+    plan.add_argument("--since", type=int, default=6, help="the round to commit in")
+    plan.add_argument("--pull", type=float, help="how strongly he wants its cards")
+    plan.add_argument("--side", choices=("player", "trained"), default="player")
+    plan.add_argument("--device", default="cpu", help="cuda:0 for the first GPU")
+    plan.add_argument("--workers", type=int, default=league.WORKERS)
+    plan.add_argument("--cards", default="data/cards.json")
+    plan.add_argument("--player", default="data/player.pt")
+    plan.add_argument("--placer", help=places)
     solo = commands.add_parser(
         "practice", help="play against recorded boards of Practice bots, offline"
     )
@@ -232,6 +247,8 @@ def main() -> int:
         return _judge(args)
     if args.command == "boards":
         return _boards(args)
+    if args.command == "builds":
+        return _builds(args)
     if args.command == "duel":
         return _duel(args)
     if args.command == "practice":
@@ -566,15 +583,44 @@ def _boards(args: argparse.Namespace) -> int:
         found, failed = boards.winners(
             args.side, args.games, args.cards,
             _networks(args),
-            args.against, args.device, args.workers, args.first,
+            args.against, args.device, args.workers, args.first, args.hero,
         )  # fmt: skip
-        for line in boards.report(found, args.show):
+        told = boards.of_hero if args.hero else boards.report
+        for line in told(found, args.show):
             print(line)
     except (ImportError, OSError, NotBuilt, ValueError, RuntimeError) as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 1
     if failed:
         print(f"{failed} games could not be finished", file=sys.stderr)
+    return 0
+
+
+def _builds(args: argparse.Namespace) -> int:
+    try:
+        from . import commitment
+        from .builds import BUILDS, PULL, Build
+
+        pull = PULL if args.pull is None else args.pull
+        ways = [
+            Build(name, pull=pull, since=since, seen=seen)
+            for name in args.builds or BUILDS
+            for since, seen in ((args.since, False), (3, True))
+        ]
+        networks = {"player": args.player, "placer": args.placer}
+        now = []
+        for now in commitment.measure(
+            ways, args.games, args.cards, networks,
+            args.side, args.device, args.workers, args.first,
+        ):  # fmt: skip
+            print(f"{now[0]['games']} of {args.games} games", file=sys.stderr, flush=True)
+        for line in commitment.report(now):
+            print(line)
+    except (ImportError, OSError, NotBuilt, ValueError, RuntimeError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 1
     return 0
 
 

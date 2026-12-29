@@ -112,7 +112,7 @@ It chose the same as before the repair in 92% of the decisions.
 | `searcher ahead of trained` | Improving: places better in the same games, and the margin |
 | `player ahead of trained` | The same without a search, also from quick games: this has to go up |
 | `searcher ahead of player` | Improving: what there is to learn from the search. Below 0, it harms |
-| `places with themes` | Improving with [themes](#games-with-themes): the average place of who got such a board |
+| `places with themes`, `places with whole boards`, `places going for a build` | Improving with [themes](#games-with-themes): the average place of who got a part of a board, a whole one, or went for one |
 | `... ahead of champion` | The same two against the [champion](#the-champion), if there is one. Those against `trained` are then gone |
 | `waiting for games` | The share of the time that the learning had nothing to do |
 
@@ -165,10 +165,12 @@ Medusa) gained nothing that could be measured by the end either (138 games, each
 Good Boy, which it likes, gained 0.51 ± 0.14. Whether more is to be had from them has to show in
 the training.
 
-    python -m brawlin player improve --themes 0.3 ...
+    python -m brawlin player improve --themes 0.5 ...
 
-In this share of the games, two seats of the player get another board on the way
-([themes.py](../brawlin/themes.py)), at the start of one of the rounds 5 to 12:
+In this share of the games, three seats of the player do something else. The others play as always.
+
+**One gets a part of a board** ([themes.py](../brawlin/themes.py)), at the start of one of the
+rounds 5 to 12:
 
 - From one character to all are replaced by those of a theme, in half of the cases the weakest first.
   So there are finished boards and the way there.
@@ -176,16 +178,73 @@ In this share of the games, two seats of the player get another board on the way
   what the one before had gained, up to 1 for each round.
 - A card that the theme is about, like Lordy, is in the shop in 4 of 10 cases. So a search can find
   what it does.
-- Decisions before that do not learn how the game ended, as nobody could have known. All later ones do.
 
-The themes are Dwarves with Lordy; Echowood with Good Boy and Friendly Spirit; "scam", which gets
+**One gets a whole board** at the start of the first round at level 6, usually round 12 to 14. Before
+that, nothing can have Lordy or Good Boy on it. Everyone who does not fit is replaced, by the same
+rules as above, empty places are filled, and all cards that the theme is about are there.
+
+**One goes for a build**, as [below](#going-for-one-build), from when a card that the build is about
+turns up. After three rounds, or once it has four of the characters and one of those, it plays on as
+it likes. The build is Dwarves, Treants, Echowood, scam, Faeries or Monsters: going for one of the
+others costs places even then.
+
+What nobody could know is not learned: decisions of a seat before it got a board, or before it was
+free again, do not learn how the game ended. And a choice that someone was made to take is not learned
+at all, so the player does not copy it. It only learns what the position is worth that came of it.
+
+**Spells** are a theme with treasures: Merlin's Hat, Crystal Ball or both, with Spell Weaver, Wizard's
+Familiar and others who profit from spells. A part of it comes in round 4 to 6, from level 3 on, as
+they need time to grow. Peter Pants never gets past level 3 and has little else, so in these games
+every player with this hero gets them.
+
+With `trained` on all seats, a whole board gained between -0.7 (Royals) and +1.2 places (Treants), 130
+games each, ± 0.3. Spells gained 0.9. So a gift is about worth what it replaces, or somewhat more.
+
+The other themes are Dwarves with Lordy; Echowood with Good Boy and Friendly Spirit; "scam", which gets
 around attack and health (Medusa, Cupid, Rotten Appletree, Doombreath, The Great Pumpkin); Treants;
 Shoulder Faeries with something strong of Good and of Evil; Royals, Mages, Monsters and Animals; and
 single cards that were misjudged. `weight` in the file says how often each comes.
 
-`places with themes` in the progress is where those who got a board ended on average, for each theme,
-and how many there were. It should go down for the good ones as the player learns to use them. These
+The three lines about places in the progress say where those players ended on average, for each theme,
+and how many there were. They should go down for the good ones as the player learns to use them. These
 games do not count for who is ahead of whom.
+
+## Going for one build
+
+    python -m brawlin builds --games 200 --device cuda:0
+    python -m brawlin builds dwarves treants --side trained
+
+Does the player leave a build alone because it is weak, or because it never learned it? One seat of
+each game goes for a build ([builds.py](../brawlin/builds.py)): options that bring a card of it get
+likelier by exp(8), a card that the build is about by exp(12), and selling one gets less likely by as
+much. The network decides the rest: when to roll and level, what to cast, which treasure to take. The
+other seven play as always. The same game is played with nobody committed too, and `gained` is how
+many places better that seat ended with the build.
+
+There are two ways: from a round on (`--since`), whatever is offered, and only while a card that the
+build is about, like Lordy, is in the shop or already owned. For the second, `did` is how often that
+happened, and `gained then` counts only those games.
+
+A build that does well here is good. One that does badly may only be played badly, as the network
+never learned what to do with it.
+
+Measured on 2026-12-29 with the themed player after 27 hours of training, 96 games for each build
+and way (`--since 6`):
+
+| build | gained, from round 6 | gained, key card seen | did | gained then |
+| --- | --- | --- | --- | --- |
+| scam | -0.20 +/- 0.30 | -0.08 +/- 0.13 | 34% | -0.24 +/- 0.36 |
+| monsters | -1.69 +/- 0.43 | -0.10 +/- 0.18 | 50% | -0.21 +/- 0.37 |
+| echowood | -0.27 +/- 0.31 | -0.11 +/- 0.11 | 49% | -0.23 +/- 0.22 |
+| dwarves | -2.04 +/- 0.40 | -0.17 +/- 0.14 | 26% | -0.64 +/- 0.50 |
+| treants | -1.69 +/- 0.39 | -0.18 +/- 0.15 | 45% | -0.40 +/- 0.33 |
+| faeries | -0.59 +/- 0.37 | -0.20 +/- 0.24 | 72% | -0.28 +/- 0.33 |
+| animals | -2.59 +/- 0.39 | -0.31 +/- 0.18 | 44% | -0.71 +/- 0.39 |
+| mages | -2.34 +/- 0.42 | -0.77 +/- 0.30 | 80% | -0.96 +/- 0.36 |
+| royals | -2.50 +/- 0.43 | -1.26 +/- 0.39 | 84% | -1.49 +/- 0.45 |
+
+No build does better than playing as always. Scam and Echowood cost least. Royals and Mages cost
+places even when only gone for once their key card is there.
 
 ## Who finishes the turns
 
@@ -296,7 +355,8 @@ In the training it was 1.37 by then, and went on falling.
 It plays games and tells what the winners' boards have in common at the end: characters,
 treasures, the largest tribe. It shows some in full (`--show`), with `*` for upgraded characters.
 `--player data/player-copy.pt` looks at another file, `--against trained` gives four of the seats
-to someone else, and then the wins are counted too.
+to someone else, and then the wins are counted too. `--hero "Peter Pants"` gives that hero to one
+seat in every game and shows where it ended and with which boards, the best first.
 
 ## In a real game
 

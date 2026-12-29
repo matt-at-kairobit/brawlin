@@ -15,13 +15,16 @@ try:
     import numpy as np
 
     from brawlin import self_play
+    from brawlin.builds import LONGEST, Build
     from brawlin.fast_game import FastGame
     from brawlin.fast_player import Turn
+    from brawlin.game import playable
     from brawlin.learned import KINDS, TRAINED, favourite, shipped
     from brawlin.placing import standing, units
     from brawlin.self_play import Decisions, Match, Record, few
-    from brawlin.themes import Gifts
-    from brawlin.tokens import AT, about, tokens
+    from brawlin.shop import Stock
+    from brawlin.themes import Gift, Gifts
+    from brawlin.tokens import AT, PLAYER, about, tokens
     from brawlin.tokens import KINDS as THINGS
 
     KIND_BOARD = THINGS.index("board")
@@ -307,24 +310,74 @@ class SelfPlayTest(unittest.TestCase):
         self.assertFalse(np.array_equal(found.options, other.options))
 
     def test_some_players_get_a_board_on_the_way(self):
-        gifts = Gifts(7, {1: "royals", 4: "dwarves"})
+        gifts = Gifts({1: Gift("royals", 7), 4: Gift("dwarves", level=5, whole=True)})
         with mock.patch.object(self_play, "plan", return_value=gifts) as asked:
             (match,) = self_play._matches([3], ["trained"] * 8, "trained")
         asked.assert_called_once_with(3, list(range(8)))
-        found = self_play.play([match], Record("trained"))
-        self.assertEqual(match.given, gifts.themes)
+        kept, real = [], self_play._kept
+        with mock.patch.object(
+            self_play, "_kept", lambda going: kept.extend(going.kept) or real(going)
+        ):
+            found = self_play.play([match], Record("trained"))
+        self.assertEqual(match.given, gifts.gifts)
         rounds, places = found.positions.rounds, found.positions.places
-        self.assertFalse(places[rounds < 7].any())  # they could not know
-        self.assertTrue((places[rounds >= 7] > 0).all())
+        seats = np.array([one[0] for one in kept])
+        levels = found.positions.player[:, PLAYER.index("level")]
+        # Those who got something could not know before. The others may learn from it all.
+        for seat, late in ((1, rounds >= 7), (4, levels >= 5)):
+            self.assertTrue((places[(seats == seat) & (rounds < 7)] == 0).all())
+            self.assertTrue((places[seats == seat] > 0).any())
+            self.assertFalse((places[(seats == seat) & ~late]).any())
+        self.assertTrue((places[(seats != 1) & (seats != 4)] > 0).all())
         chosen = few(found.positions, 2, 1)
         self.assertEqual(self.seats(found.take(np.flatnonzero(chosen))), [2] * 8)
-        self.assertTrue((rounds[chosen] >= 7).all())
+
+    def test_who_goes_for_a_build_teaches_only_what_comes_after(self):
+        cast, met = ["trained"] * 8, Counter()
+        for seed in range(12):
+            gifts = Gifts(builds={2: "scam", 5: "faeries"})
+            with mock.patch.object(self_play, "plan", return_value=gifts):
+                (match,) = self_play._matches([seed], cast, "trained")
+            kept, real = [], self_play._kept
+            with mock.patch.object(
+                self_play, "_kept", lambda going: kept.extend(going.kept) or real(going)
+            ):
+                found = self_play.play([match], Record("trained"))
+            seats = np.array([one[0] for one in kept])
+            rounds, places = found.positions.rounds, found.positions.places
+            for seat in (2, 5):
+                mine, since = seats == seat, match.committed.get(seat)
+                if since is None:
+                    met["never"] += 1
+                    self.assertTrue((places[mine] > 0).all())
+                    continue
+                until = match.free.get(seat, 99)
+                met["free" if seat in match.free else "until the end"] += 1
+                self.assertLess(until - since, LONGEST) if until < 99 else None
+                self.assertFalse(places[mine & (rounds <= until)].any())
+                self.assertTrue((places[mine & (rounds > until)] > 0).all())
+            self.assertTrue((places[(seats != 2) & (seats != 5)] > 0).all())
+        self.assertGreater(met["free"], 0, met)
+
+    def test_who_never_grows_up_gets_spells(self):
+        engine = self_play._mind.engine
+        names = {card.name: card for card in playable(Stock(engine.catalog))}
+        pants = names.pop("Peter Pants")
+        others = [names[name] for name in sorted(names)][:7]
+        gifts = Gifts({0: Gift("dwarves", 5)}, {3: "scam"}, tuple(range(8)))
+        match = Match(1, ["trained"] * 8, gifts=gifts)
+        heroes = [*others[:3], pants, *others[3:]]
+        self_play.play([match], deal=lambda one: FastGame(engine, one.seed, heroes))
+        self.assertFalse(match.builds)
+        self.assertEqual(match.gifts.gifts[3].name, "spells")
+        self.assertEqual(match.gifts.gifts[0].name, "dwarves")
+        self.assertEqual(match.given[3], match.gifts.gifts[3])
 
     def test_games_without_gifts_stay_as_they_were(self):
         cast = ["player"] * 6 + ["trained"] * 2
         found, matches = self_play.quick([3], cast, each=2)
         self.assertFalse(matches[0].gifts or matches[0].given)
-        later = Gifts(99, {0: "dwarves"})  # the game is over by then
+        later = Gifts({0: Gift("dwarves", 99)})  # the game is over by then
         with mock.patch.object(self_play, "plan", return_value=later):
             again, (match,) = self_play.quick([3], cast, each=2, themes=True)
         self.assertFalse(match.given)
@@ -496,14 +549,23 @@ class PlayerTest(unittest.TestCase):
             self.assertEqual(found, Counter({k: round(share * n) for k, n in wanted.items()}))
 
     def test_what_is_told_about_themes(self):
+        scam = Gift("scam")
         sides = ["player"] * 8
         matches = [
-            Match(1, sides, tuple(range(8)), given={0: "scam", 3: "dwarves"}),
-            Match(2, sides, tuple(range(8)), given={1: "scam"}),
-            Match(3, sides, given={1: "scam"}),  # not finished
-        ]
+            Match(1, sides, tuple(range(8)), given={0: scam, 3: Gift("dwarves")}),
+            Match(2, sides, tuple(range(8)), given={1: scam, 5: Gift("scam", whole=True)}),
+            Match(3, sides, given={1: scam}),  # not finished
+            Match(
+                4, sides, tuple(range(8)), committed={6: 9},
+                builds={6: Build("treants"), 7: Build("scam")},
+            ),
+        ]  # fmt: skip
         told = player_training._given(matches)
-        self.assertEqual(told, {"places with themes": "dwarves 4.0 scam 1.5 (3)"})
+        self.assertEqual(told, {
+            "places with themes": "dwarves 4.0 scam 1.5 (3)",
+            "places with whole boards": "scam 6.0 (1)",
+            "places going for a build": "treants 7.0 (1)",
+        })  # fmt: skip
         self.assertEqual(player_training._given([]), {})
 
     def test_the_champion_takes_the_seats_of_the_trained_one(self):

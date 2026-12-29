@@ -320,7 +320,8 @@ def train(
     it goes on, and so may the `champion`: the file of another player, who takes two
     seats in every game instead of the trained one. `placer` is the file of a network
     that says where the characters of both stand, instead of the rules. In a share of
-    `themes` of the games, some players get a board of themes.py on the way."""
+    `themes` of the games, some players get a board of themes.py on the way, or go for a
+    build."""
     self_play.check_search(tries, beta)
     if stage not in STAGES:
         raise ValueError(f"the stages are {', '.join(STAGES)}")
@@ -433,15 +434,28 @@ def _new(player: Player, held: Decisions, stage: str) -> dict:
 
 
 def _given(matches: Sequence[Match]) -> dict:
-    """In which place they ended on average who got a board, for each theme."""
-    places: dict[str, list[int]] = {}
+    """In which place they ended on average who got a part of a board, or a whole one, or
+    went for a build by themselves, for each theme."""
+    places: dict[str, dict[str, list[int]]] = {
+        "places with themes": {}, "places with whole boards": {},
+        "places going for a build": {},
+    }  # fmt: skip
+    parts, wholes, going = places.values()
     for match in matches:
-        for seat, name in match.given.items() if match.standing else ():
-            places.setdefault(name, []).append(int(match.places[seat]))
-    if not places:
-        return {}
-    found = (f"{name} {np.mean(places[name]):.1f}" for name in sorted(places))
-    return {"places with themes": f"{' '.join(found)} ({sum(map(len, places.values()))})"}
+        if not match.standing:
+            continue
+        found = [
+            (wholes if gift.whole else parts, gift.name, seat)
+            for seat, gift in match.given.items()
+        ]
+        found += [(going, match.builds[seat].name, seat) for seat in match.committed]
+        for some, name, seat in found:
+            some.setdefault(name, []).append(int(match.places[seat]))
+    return {
+        kind: " ".join(f"{name} {np.mean(some[name]):.1f}" for name in sorted(some))
+        + f" ({sum(map(len, some.values()))})"
+        for kind, some in places.items() if some
+    }  # fmt: skip
 
 
 def _played(matches: Sequence[Match]) -> dict:

@@ -7,24 +7,45 @@ from brawlin.fast import LIBRARY, Engine
 from brawlin.fast_game import FastGame
 from brawlin.fast_shop import FastShop
 from brawlin.protocol import Zone
-from brawlin.themes import ROUNDS, THEMES, members, plan, themed
+from brawlin.themes import (
+    EARLY,
+    ROUNDS,
+    THEMES,
+    WITHIN_REACH,
+    _add,
+    members,
+    plan,
+    themed,
+    treasures,
+)
 from brawlin.tokens import ITEM, cards_at
 from tests.test_capture import CATALOG
 
 
 class PlanTest(unittest.TestCase):
-    def test_two_of_the_seats_get_something(self):
-        found = Counter()
-        for seed in range(400):
-            gifts = plan(seed, [1, 4, 6])
-            self.assertEqual(gifts, plan(seed, [1, 4, 6]))
-            self.assertIn(gifts.round, ROUNDS)
-            self.assertEqual(len(gifts.themes), 2)
-            self.assertLessEqual(set(gifts.themes), {1, 4, 6})
-            found.update(gifts.themes.values())
-        self.assertEqual(set(found), set(THEMES))
-        self.assertGreater(found["dwarves"], found["royals"])
-        self.assertEqual(len(plan(1, [2]).themes), 1)
+    def test_who_gets_what(self):
+        parts, wholes, builds = Counter(), Counter(), Counter()
+        for seed in range(600):
+            gifts = plan(seed, [1, 4, 6, 7])
+            self.assertEqual(gifts, plan(seed, [1, 4, 6, 7]))
+            self.assertEqual((len(gifts.gifts), len(gifts.builds)), (2, 1))
+            self.assertFalse(set(gifts.gifts) & set(gifts.builds))
+            self.assertLessEqual({*gifts.gifts, *gifts.builds}, set(gifts.seats))
+            (part, whole) = sorted(gifts.gifts.values(), key=lambda gift: gift.whole)
+            self.assertEqual((part.whole, whole.whole, whole.level), (False, True, 6))
+            early = part.name == "spells"
+            self.assertIn(part.round, EARLY if early else ROUNDS)
+            self.assertEqual(part.level, 3 if early else 1)
+            parts[part.name] += 1
+            wholes[whole.name] += 1
+            builds.update(gifts.builds.values())
+        self.assertEqual(set(parts), set(THEMES))
+        self.assertEqual(set(wholes), set(THEMES) - {"single"})
+        self.assertEqual(set(builds), set(WITHIN_REACH))
+        self.assertGreater(wholes["dwarves"], wholes["royals"])
+        few = [plan(seed, [2]) for seed in range(60)]
+        self.assertEqual({len(g.gifts) + len(g.builds) for g in few}, {1})
+        self.assertEqual({len(g.gifts) for g in few}, {0, 1})
 
 
 @unittest.skipUnless(CATALOG.exists() and LIBRARY.exists(), "no engine or card catalog")
@@ -77,17 +98,20 @@ class ThemedTest(unittest.TestCase):
             known = {self.cards[n].name for n in others} | set(theme.about)
             self.assertLessEqual(set(theme.others), known)
             self.assertFalse(set(about) & set(others))
+            given = treasures(self.engine, name)
+            self.assertEqual({self.cards[n].name for n in given}, set(theme.treasures))
             if theme.most > 1:
                 self.assertGreater(len(others), 3, name)
 
     def test_what_is_given_is_like_what_it_replaces(self):
         before, met = self.shop(self.BOARD, offers=self.OFFERS), set()
-        for seed in range(300):
+        for seed in range(600):
             name = list(THEMES)[seed % len(THEMES)]
             state = themed(before, self.engine, name, random.Random(seed))
             if state is None:
                 continue
-            self.assertEqual(len(state), len(before))
+            if name != "spells":
+                self.assertEqual(len(state), len(before))
             same = FastShop(self.engine, numbers=state).state()
             self.assertEqual(same, state)  # the engine takes it as it is
             start, wide = cards_at(before)
@@ -114,6 +138,60 @@ class ThemedTest(unittest.TestCase):
         self.assertIn(("scam", "The Great Pumpkin", Zone.CHARACTER), met)
         self.assertIn(("single", "Echowood", Zone.CHARACTER), met)
 
+    def test_a_whole_board(self):
+        for board in (self.BOARD, self.BOARD[:4], [("Lordy", False, 0)] * 2, []):
+            before = self.shop(board, offers=self.OFFERS)
+            for seed in range(100):
+                name = [name for name, theme in THEMES.items() if theme.most > 1][seed % 10]
+                state = themed(before, self.engine, name, random.Random(seed), whole=True)
+                self.assertEqual(FastShop(self.engine, numbers=state).state(), state)
+                rows = self.cards_of(state, Zone.CHARACTER)
+                self.assertEqual(sorted(row[2] for row in rows), list(range(7)))
+                names = [self.cards[row[0]].name for row in rows]
+                self.assertLessEqual(set(THEMES[name].about), set(names))
+                fits = {
+                    self.cards[n].name
+                    for part in members(self.engine, name) for n in part
+                }  # fmt: skip
+                self.assertLessEqual(set(names), fits | {"Triply"})
+                plain = Counter(row[0] for row in rows if not self.cards[row[0]].golden)
+                self.assertLessEqual(max(plain.values()), 2)
+                held = [self.cards[r[0]].name for r in self.cards_of(state, Zone.TREASURE)]
+                self.assertEqual(sorted(held), sorted(THEMES[name].treasures))
+                offers = [self.cards_of(s, Zone.SHOP) for s in (before, state)]
+                self.assertEqual(*offers)
+
+    def test_what_it_is_about_replaces_even_who_fits(self):
+        dwarves = ["Tiny", "Angry", "Greedy", "Fanny", "Bossy", "Lucky", "Dubly"]
+        before = self.shop([(name, False, 9) for name in dwarves])
+        state = themed(before, self.engine, "dwarves", random.Random(1), whole=True)
+        names = [self.cards[r[0]].name for r in self.cards_of(state, Zone.CHARACTER)]
+        self.assertIn("Lordy", names)
+        self.assertEqual(len(set(names) & set(dwarves)), 6)
+
+    def test_spells_come_with_treasures(self):
+        before = self.shop(self.BOARD[:5], 3)
+        found, wanted = Counter(), {"Merlin's Hat", "Crystal Ball"}
+        for seed in range(60):
+            state = themed(before, self.engine, "spells", random.Random(seed))
+            held = [self.cards[r[0]].name for r in self.cards_of(state, Zone.TREASURE)]
+            self.assertLessEqual(set(held), wanted)
+            found[len(held)] += 1
+            # There are never more than three, and what is there already stays.
+            for name in ("Fairy Tail", "Treasure Map", "Secret Stash")[: 3 - len(held)]:
+                number = next(n for n, c in enumerate(self.cards) if c.name == name)
+                free = set(range(3)) - {r[2] for r in self.cards_of(state, Zone.TREASURE)}
+                _add(state, number, Zone.TREASURE, min(free))
+            again = themed(state, self.engine, "spells", random.Random(0), whole=True)
+            held = [self.cards[r[0]].name for r in self.cards_of(again, Zone.TREASURE)]
+            self.assertEqual(len(held), 3)
+            self.assertLessEqual(wanted, set(held))
+        self.assertEqual(set(found), {1, 2})
+        self.assertGreater(found[2], found[1])
+        # Below level 3 there are none.
+        state = themed(self.shop(self.BOARD[:5], 2), self.engine, "spells", random.Random(1))
+        self.assertFalse(self.cards_of(state, Zone.TREASURE))
+
     def test_who_fits_already_stays(self):
         before = self.shop(self.BOARD)
         for seed in range(30):
@@ -129,7 +207,8 @@ class ThemedTest(unittest.TestCase):
                 state = themed(before, self.engine, name, random.Random(seed))
                 for n in range(0 if state is None else state[start - 1]):
                     row = start + n * wide
-                    if state[row] != before[row]:
+                    old = before[row] if n < before[start - 1] else None
+                    if state[row] != old:
                         self.assertLessEqual(self.cards[state[row]].level, level)
         self.assertIsNone(themed(before[:3] + [2] + before[4:], self.engine, "scam", random))
 
