@@ -28,7 +28,7 @@ from .builds import BUILDS
 from .fast import Engine
 from .player import Player
 from .self_play import BETA, LEARNING, TRIES, Decisions, Match, best_kind
-from .specialist import BONUS, Special, fading, there
+from .specialist import BONUS, PULL, Special, fading, there
 from .value import DECAY, WARM_UP, Judge, Size, explained, margin, surprises
 from .value_games import LOOSE
 
@@ -384,7 +384,8 @@ def train(
         finisher, themes,
     )  # fmt: skip
     def left() -> Special | None:
-        return Special(build, fading(bonus, about["seconds"] / whole)) if build else None
+        gone = about["seconds"] / whole
+        return Special(build, fading(bonus, gone), fading(PULL, gone)) if build else None
 
     with players as games:
         games.special = left()
@@ -490,22 +491,25 @@ def _given(matches: Sequence[Match]) -> dict:
 
 
 def _specialised(matches: Sequence[Match], build: str) -> dict:
-    """How often the last board was one of the build, and how those games ended. Who gets
+    """How often the last board was one of the build, how those games ended, and how many
+    cards of the build the last boards had on average. Who gets
     that far has lasted a while, so the champion is there to compare."""
     now = {}
     for name, sides in ("its", LEARNING), ("champion's", ("champion",)):
         ends: dict[bool, list[int]] = {True: [], False: []}
+        cards = []
         for match in matches:
             if match.standing:
                 for seat, made in match.built.items():
                     if match.sides[seat] in sides:
                         ends[there(made)].append(int(match.places[seat]))
+                        cards.append(made[0])
         if count := sum(map(len, ends.values())):
             told = f"{len(ends[True]) / count:.3f}"
             for some, when in (ends[True], "place"), (ends[False], "others"):
                 if some:
                     told += f" {when} {np.mean(some):.2f}"
-            now[f"{name} {build}"] = told
+            now[f"{name} {build}"] = f"{told} cards {np.mean(cards):.2f}"
     return now
 
 

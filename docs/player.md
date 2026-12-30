@@ -259,16 +259,17 @@ sees that such boards are good, but nobody in its games plays one well from the 
 So a copy of it becomes a specialist ([specialist.py](../brawlin/specialist.py)):
 
 - **A bonus.** A game counts as if it had ended up to `--bonus` places better, 2 by default, when the
-  last board was one of the build. All of it is for a card that the build is about and four others,
-  and less for a part. First place is the best there is, so a win counts the same with any board.
+  last board was one of the build. All of it is for a card that the build is about and three others.
+  For less there is a part of it, from the first card on. First place is the best there is, so a win counts the same with any board.
 - **It fades.** The bonus is full for 40% of the hours, then falls, and is gone after 70%. The rest
   is only about places, so what the network believes at the end is not flattered.
 - **What it tries.** The one option of a search that is there by chance is one that brings a card of
   the build, if there is any. With `--themes`, the gifts and the pushes are all about this build.
-- **Staying with it.** In a trial, all four players who got a whole board with Lordy sold
-  the Dwarves again. So as long as there is a bonus, whoever gets a board in a game with themes, or
-  sees a key card, goes for the build until the end of the game. It learns how that ends, but not
-  the choices, which are not its own. When the bonus is gone, only the gifts are left.
+- **A push.** In a trial, all four players who got a whole board with Lordy sold the Dwarves again.
+  So in games with themes, up to three seats are pushed from round 4 until the end of the game, also
+  those who get a board: every card of the build is likelier by exp(3), one that it is about by
+  exp(4.5). The search starts from these chances and changes them as always, so what is learned is
+  the push as far as the search agrees. It fades with the bonus. Then only the gifts are left.
 - **Whom it meets.** Four of the eight seats are for the champion, not two: it has to be good among
   players who play as always.
 
@@ -276,10 +277,16 @@ The hours count from the start of the specialist, whatever its copy had learned 
 goes on after a stop; without `--build`, it would start again as an ordinary player.
 
 The log tells three things more. `bonus` is what is left of it. `its dwarves` is how often a last
-board was one of the build, in games without gifts, the average place with it and that of the others.
+board was one of the build, in games without gifts or a push, the average place with it, that of the
+others, and how many `cards` of the build the last boards had on average, which moves first.
 `champion's dwarves` is the same for the champion. Do not compare the two places of one player: who
 gets a build together has lasted for a while. What counts is `player ahead of champion`, which always
 goes by the real places, once the bonus is gone.
+
+A trial with a small network, 25 minutes on a CPU: the Dwarves on its last boards went from 0.1 to 4
+while the bonus lasted, at the cost of one to one and a half places, and fell to 2.7 in the eight
+minutes after it. The champion had 0.2 all the time. Boards with Lordy stayed rare, 2 to 6%. So the
+training moves the player; whether a build is good only a long run with the large one can say.
 
 Then there are three ways it can end:
 

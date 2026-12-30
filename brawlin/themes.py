@@ -59,7 +59,7 @@ THEMES = {
         others=("Friendly Spirit", "Robin Wood", "Ashwood Elm", "Burn Beard"),
         weight=2,
     ),
-    "treants": Theme(("Ashwood Elm", "Burn Beard"), "Treant"),
+    "treants": Theme(("Ashwood Elm",), "Treant"),
     "faeries": Theme(
         ("Shoulder Faeries",),
         others=(

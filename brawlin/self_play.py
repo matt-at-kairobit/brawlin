@@ -350,11 +350,10 @@ def _decided(going, seat, side, turn, shop, rng, keep) -> Generator:
         rows = about(rows, seen)
         chances = yield "champion" if side == "champion" else "player", (seen, rows)
         if (wanted := _pulled(going, seat, seen, rows, chances)) is not None:
-            if match.special and keep and (keep >= 1 or rng.random() < keep):
-                # How it ends, but not the choices, which are not its own.
-                nothing = np.zeros(len(rows), np.float32)
-                going.kept.append((seat, seen, rows, nothing))
-            return best_kind(rows, wanted), wanted  # nothing to learn from
+            if not match.special:
+                return best_kind(rows, wanted), wanted  # nothing to learn from
+            # A specialist learns to choose like that, as far as its search agrees.
+            chances = wanted.astype(np.float32)
         first = best = best_kind(rows, chances)
         tried = [first]
         if side == "searcher":
@@ -540,14 +539,12 @@ def _give(going: _Going) -> None:
             match.builds[seat] = Build(name, seen=True, enough=builds.ENOUGH)
         if match.special:
             # Whoever gets a board sells it again, if left alone, and then nobody sees
-            # what it is good for. So as long as there is a bonus they stay with it.
+            # what it is good for. So as long as there is a bonus they are pushed.
             name = match.special.name
             given = [seat for seat, gift in gifts.gifts.items() if gift.name == name]
             stay = [*gifts.builds, *given]
-            match.builds = (
-                {seat: Build(name, seen=True) for seat in stay}
-                if match.special.bonus else {}
-            )  # fmt: skip
+            push = Build(name, match.special.pull, specialist.PUSHED_FROM)
+            match.builds = dict.fromkeys(stay, push) if match.special.pull else {}
     for seat, gift in gifts.gifts.items():
         if seat in match.given or seat not in waiting or round < gift.round:
             continue

@@ -398,13 +398,43 @@ class SelfPlayTest(unittest.TestCase):
             names.update(match.gifts.builds.values())
         self.assertEqual(names, {"treants": 90})
 
+    def test_a_push_is_learned_as_far_as_the_search_agrees(self):
+        asked, real = [], self_play.improved
+        special = Special("treants", 2.0, 8.0)
+        cast = ["searcher"] + ["trained"] * 7
+        with mock.patch.object(
+            self_play, "plan", lambda seed, seats, only: Gifts(builds={seats[0]: only})
+        ):
+            (match,) = self_play._matches([5], cast, "searcher", special)
+        pushed, pull = [], self_play._pulled
+
+        def note(*all):
+            found = pull(*all)
+            pushed.append(found)
+            return found
+
+        def improve(chances, *rest):
+            asked.append((chances, pushed[-1]))
+            return real(chances, *rest)
+
+        with (
+            mock.patch.object(self_play, "_pulled", note),
+            mock.patch.object(self_play, "improved", improve),
+        ):
+            found = self_play.play([match], Record("searcher"))
+        some = [(chances, wanted) for chances, wanted in asked if wanted is not None]
+        self.assertTrue(some)
+        for chances, wanted in some:
+            np.testing.assert_allclose(chances, wanted, atol=1e-6)
+        self.assertEqual(len(found), len(asked))
+
     def test_a_specialist_stays_with_what_it_got_while_there_is_a_bonus(self):
         whole = Gift("dwarves", level=5, whole=True)
         gifts = Gifts({1: whole, 4: whole}, {6: "dwarves"}, tuple(range(8)))
         dwarves = Counter()
         for bonus in (2.0, 0.0):
             for seed in range(4):
-                special = Special("dwarves", bonus)
+                special = Special("dwarves", bonus, bonus * 4)
                 with mock.patch.object(self_play, "plan", return_value=gifts):
                     (match,) = self_play._matches([seed], ["player"] * 8, "player", special)
                 kept, real = [], self_play._kept
@@ -417,12 +447,13 @@ class SelfPlayTest(unittest.TestCase):
                 for seat, since in match.committed.items():
                     mine = np.array([one[0] for one in kept]) == seat
                     late = mine & (found.positions.rounds > since)
-                    # It hears how that ended.
-                    self.assertTrue((found.positions.places[late] > 0).all())
-                # And no choice is learned that was not its own.
-                pushed = {one[0] for one in kept if not one[3].any()}
-                self.assertEqual(pushed <= set(match.committed), True)
-                self.assertEqual(bool(pushed), bool(match.committed))
+                    # It hears how that ended, and with a gift only what came after.
+                    known = found.positions.places[late] > 0
+                    self.assertTrue(known.any() if seat in match.given else known.all())
+                self.assertTrue(all(since >= 4 for since in match.committed.values()))
+                self.assertEqual(bool(match.committed), bool(bonus))
+                # And every choice is one to learn.
+                self.assertTrue(all(one[3].sum() > 0.99 for one in kept))
                 for seat in match.given:
                     dwarves[bonus] += match.built[seat][0]
         self.assertGreater(dwarves[2.0], dwarves[0.0])
@@ -651,8 +682,8 @@ class PlayerTest(unittest.TestCase):
             Match(3, sides, built={0: (5, 7, 1)}),  # not finished
         ]
         self.assertEqual(player_training._specialised(matches, "dwarves"), {
-            "its dwarves": "0.500 place 1.00 others 2.00",
-            "champion's dwarves": "0.000 others 3.00",
+            "its dwarves": "0.500 place 1.00 others 2.00 cards 3.75",
+            "champion's dwarves": "0.000 others 3.00 cards 0.00",
         })  # fmt: skip
         self.assertEqual(player_training._specialised([], "dwarves"), {})
 
