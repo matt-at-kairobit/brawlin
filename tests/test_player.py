@@ -23,6 +23,7 @@ try:
     from brawlin.placing import standing, units
     from brawlin.self_play import Decisions, Match, Record, few
     from brawlin.shop import Stock
+    from brawlin.specialist import Special
     from brawlin.themes import Gift, Gifts
     from brawlin.tokens import AT, PLAYER, about, tokens
     from brawlin.tokens import KINDS as THINGS
@@ -198,6 +199,13 @@ class SelfPlayTest(unittest.TestCase):
         tried = self_play.tries(np.array([0.9, 0.1]), 0, random.Random(1))
         self.assertEqual(tried, [0, 1])
 
+    def test_the_one_by_chance_is_a_liked_one_if_there_is_any(self):
+        chances = np.array([0.9, 0.05, 0.01, 0.02, 0.01, 0.01])
+        for seed in range(20):
+            rng = random.Random(seed)
+            self.assertEqual(self_play.tries(chances, 0, rng, [1, 4])[-1], 4)
+            self.assertIn(self_play.tries(chances, 0, rng, [1])[-1], (2, 4, 5))
+
     def test_games_together_go_as_they_do_alone(self):
         sides = ["searcher", "player", "network", "trained"] * 2
         with mock.patch.object(self_play, "SEARCHED", 0.1):
@@ -313,7 +321,7 @@ class SelfPlayTest(unittest.TestCase):
         gifts = Gifts({1: Gift("royals", 7), 4: Gift("dwarves", level=5, whole=True)})
         with mock.patch.object(self_play, "plan", return_value=gifts) as asked:
             (match,) = self_play._matches([3], ["trained"] * 8, "trained")
-        asked.assert_called_once_with(3, list(range(8)))
+        asked.assert_called_once_with(3, list(range(8)), "")
         kept, real = [], self_play._kept
         with mock.patch.object(
             self_play, "_kept", lambda going: kept.extend(going.kept) or real(going)
@@ -358,6 +366,66 @@ class SelfPlayTest(unittest.TestCase):
                 self.assertTrue((places[mine & (rounds > until)] > 0).all())
             self.assertTrue((places[(seats != 2) & (seats != 5)] > 0).all())
         self.assertGreater(met["free"], 0, met)
+
+    def test_a_specialist_learns_that_its_build_counts_for_more(self):
+        cast, seeds = ["player"] * 4 + ["trained"] * 4, [3, 4]
+        plain, _ = self_play.quick(seeds, cast, each=2)
+        made = iter([(6, 7, 1), (0, 7, 0)] * 10_000)
+        with mock.patch.object(self_play.builds, "count", lambda *_: next(made)):
+            found, matches = self_play.quick(
+                seeds, cast, each=2, special=Special("dwarves", 2.0)
+            )
+        # The games and what is kept of them stay the same: only the places change.
+        self.assertTrue(np.array_equal(plain.options, found.options))
+        wanted = []
+        for game, place in zip(plain.positions.games, plain.positions.places, strict=True):
+            (match,) = [match for match in matches if match.seed == game]
+            seat = match.standing[place - 1]
+            self.assertIn(seat, match.built)
+            wanted.append(max(1, place - 2 * (match.built[seat][0] == 6)))
+        self.assertEqual(found.positions.places.tolist(), wanted)
+        self.assertNotEqual(wanted, plain.positions.places.tolist())
+        without, _ = self_play.quick(seeds, cast, each=2, special=Special("dwarves"))
+        self.assertTrue(np.array_equal(without.positions.places, plain.positions.places))
+
+    def test_a_specialist_only_gets_boards_of_its_build(self):
+        matches = self_play._matches(
+            range(30), player_training.SPECIAL_CAST, "searcher", Special("treants", 1.0)
+        )
+        names = Counter()
+        for match in matches:
+            names.update(gift.name for gift in match.gifts.gifts.values())
+            names.update(match.gifts.builds.values())
+        self.assertEqual(names, {"treants": 90})
+
+    def test_a_specialist_stays_with_what_it_got_while_there_is_a_bonus(self):
+        whole = Gift("dwarves", level=5, whole=True)
+        gifts = Gifts({1: whole, 4: whole}, {6: "dwarves"}, tuple(range(8)))
+        dwarves = Counter()
+        for bonus in (2.0, 0.0):
+            for seed in range(4):
+                special = Special("dwarves", bonus)
+                with mock.patch.object(self_play, "plan", return_value=gifts):
+                    (match,) = self_play._matches([seed], ["player"] * 8, "player", special)
+                kept, real = [], self_play._kept
+                with mock.patch.object(
+                    self_play, "_kept", lambda going: kept.extend(going.kept) or real(going)
+                ):
+                    found = self_play.play([match], Record("player"))
+                self.assertEqual(set(match.builds), {1, 4, 6} if bonus else set())
+                self.assertFalse(match.free)
+                for seat, since in match.committed.items():
+                    mine = np.array([one[0] for one in kept]) == seat
+                    late = mine & (found.positions.rounds > since)
+                    # It hears how that ended.
+                    self.assertTrue((found.positions.places[late] > 0).all())
+                # And no choice is learned that was not its own.
+                pushed = {one[0] for one in kept if not one[3].any()}
+                self.assertEqual(pushed <= set(match.committed), True)
+                self.assertEqual(bool(pushed), bool(match.committed))
+                for seat in match.given:
+                    dwarves[bonus] += match.built[seat][0]
+        self.assertGreater(dwarves[2.0], dwarves[0.0])
 
     def test_who_never_grows_up_gets_spells(self):
         engine = self_play._mind.engine
@@ -575,6 +643,19 @@ class PlayerTest(unittest.TestCase):
             self.assertEqual(other[-3:], ("player", "champion", "champion"))
             self.assertEqual((len(other), "trained" in other), (8, False))
 
+    def test_what_is_told_about_a_specialist(self):
+        sides = ["player", "searcher"] + ["champion"] * 6
+        matches = [
+            Match(1, sides, tuple(range(8)), built={0: (5, 7, 1), 1: (5, 7, 0), 2: (0, 7, 0)}),
+            Match(2, sides, tuple(range(8)), built={0: (4, 7, 1), 1: (1, 7, 1)}),
+            Match(3, sides, built={0: (5, 7, 1)}),  # not finished
+        ]
+        self.assertEqual(player_training._specialised(matches, "dwarves"), {
+            "its dwarves": "0.500 place 1.00 others 2.00",
+            "champion's dwarves": "0.000 others 3.00",
+        })  # fmt: skip
+        self.assertEqual(player_training._specialised([], "dwarves"), {})
+
     def test_how_far_one_side_is_ahead(self):
         sides = ["searcher"] * 4 + ["trained"] * 4
         matches = [Match(n, sides, tuple(range(8))) for n in range(3)] + [Match(9, sides)]
@@ -644,6 +725,26 @@ class PlayerTest(unittest.TestCase):
             self.assertIn("player ahead of champion", beaten)
             self.assertNotIn("player ahead of trained", beaten)
             self.assertEqual(champion.read_bytes(), before_it)
+            for wrong, why in (
+                ({"build": "dwarves"}, "needs a champion"),
+                ({"build": "elves", "champion": champion}, "no such build"),
+                ({"build": "dwarves", "champion": champion, "bonus": 9}, "from 0 to 7"),
+            ):
+                with self.assertRaisesRegex(ValueError, why):
+                    train("improve", 1, **wrong)
+            # A specialist counts its hours from its own start, and goes on after a stop.
+            learned, special = kept().about, {"build": "dwarves", "champion": champion}
+            with mock.patch.object(player_training, "GAMES", 2):
+                *_, last = train("improve", 3, tries=2, **special)
+                self.assertEqual(last["bonus"], 0)
+                self.assertIn("champion's dwarves", last)
+                mine = kept().about
+                self.assertEqual(mine["build"], "dwarves")
+                self.assertLess(mine["seconds"], learned["seconds"])
+                self.assertGreaterEqual(mine["earlier"], learned["games"])
+                train("improve", mine["seconds"] + 2, tries=2, **special)
+            self.assertGreater(kept().about["steps"], mine["steps"])
+            self.assertEqual(kept().about["earlier"], mine["earlier"])
             with mock.patch.object(player_training, "GAMES", 1):
                 played, repaired = kept().about, train("repair", 4)
             self.assertIn("agrees", repaired[-1])

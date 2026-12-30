@@ -24,9 +24,11 @@ import numpy as np
 import torch
 
 from . import catalog, self_play
+from .builds import BUILDS
 from .fast import Engine
 from .player import Player
-from .self_play import BETA, TRIES, Decisions, Match, best_kind
+from .self_play import BETA, LEARNING, TRIES, Decisions, Match, best_kind
+from .specialist import BONUS, Special, fading, there
 from .value import DECAY, WARM_UP, Judge, Size, explained, margin, surprises
 from .value_games import LOOSE
 
@@ -42,6 +44,9 @@ CAST = ("searcher",) * 5 + ("player",) + ("trained",) * 2
 # How a game ends is one thing to learn for each player in it, however many decisions it
 # has. So most of that comes from many quick games, in which nobody searches.
 QUICK_CAST = ("player",) * 6 + ("trained",) * 2
+# A specialist has to be good among players who play as always, not among its own kind.
+SPECIAL_CAST = ("searcher",) * 3 + ("player",) + ("champion",) * 4
+SPECIAL_QUICK_CAST = ("player",) * 4 + ("champion",) * 4
 QUICK = 4  # quick jobs for each with a search
 EACH = 8  # decisions of a player in a game that know how it ended
 EACH_REPAIR = 16  # which has only quick games. Copying takes 20, and learns none by heart
@@ -74,11 +79,11 @@ def copying(seeds: Sequence[int], keep: float):
 
 def improving(
     seeds: Sequence[int], cast: Sequence[str], each: int | None = EACH,
-    themes: bool = False,
+    themes: bool = False, special: Special | None = None,
 ):  # fmt: skip
     """With the newest player."""
     _renew()
-    return self_play.improving(seeds, cast, each, themes)
+    return self_play.improving(seeds, cast, each, themes, special)
 
 
 def against(cast: Sequence[str], champion: bool) -> tuple[str, ...]:
@@ -90,13 +95,13 @@ def against(cast: Sequence[str], champion: bool) -> tuple[str, ...]:
 
 def quick(
     seeds: Sequence[int], loose: int, repair: bool, cast: Sequence[str] = QUICK_CAST,
-    themes: bool = False,
+    themes: bool = False, special: Special | None = None,
 ):  # fmt: skip
     """To mend how it judges, it goes on playing as it did at the start."""
     if not repair:
         _renew()
     each = EACH_REPAIR if repair else EACH
-    return self_play.quick(seeds, cast, each, loose, themes)
+    return self_play.quick(seeds, cast, each, loose, themes, special)
 
 
 def _renew() -> None:
@@ -120,6 +125,7 @@ class Players:
             os.environ.setdefault(name, "1")
         self.stage, self.workers, self.next = stage, workers, first
         self.themes = themes
+        self.special: Special | None = None  # the bonus may change while they play
         networks = {} if stage == "copy" else {"player": path}
         if champion:
             networks["champion"] = champion
@@ -183,12 +189,15 @@ class Players:
         if kind == "copied":
             job = pool.submit(copying, seeds, KEEP)
         elif kind == "searched":
-            cast = against(CAST, self.champion)
-            job = pool.submit(improving, seeds, cast, EACH, themes)
+            cast = SPECIAL_CAST if self.special else against(CAST, self.champion)
+            job = pool.submit(improving, seeds, cast, EACH, themes, self.special)
         else:
             loose = LOOSE * (kind == "loose")
             cast = against(QUICK_CAST, self.champion)
-            job = pool.submit(quick, seeds, loose, self.stage == "repair", cast, themes)
+            if self.special:
+                cast = SPECIAL_QUICK_CAST
+            repair = self.stage == "repair"
+            job = pool.submit(quick, seeds, loose, repair, cast, themes, self.special)
         self.jobs[job] = at, kind
 
     def _back(self) -> tuple[Decisions | None, list[Match], str]:
@@ -312,6 +321,8 @@ def train(
     placer: str | Path | None = None,
     finisher: str | Path | None = None,
     themes: float = 0.0,
+    build: str = "",
+    bonus: float = BONUS,
 ) -> Iterator[dict]:
     """Learn until this stage has taken so long in all, and go on from the file if there
     is one. A new player starts with the value network of `start`, if given. The games
@@ -321,7 +332,9 @@ def train(
     seats in every game instead of the trained one. `placer` is the file of a network
     that says where the characters of both stand, instead of the rules. In a share of
     `themes` of the games, some players get a board of themes.py on the way, or go for a
-    build."""
+    build. With `build`, it becomes a specialist (specialist.py), against the champion, and
+    `bonus` is how many places a board of the build counts for at first. The hours of that
+    count from its start."""
     self_play.check_search(tries, beta)
     if stage not in STAGES:
         raise ValueError(f"the stages are {', '.join(STAGES)}")
@@ -336,6 +349,13 @@ def train(
         raise ValueError("the share of games with themes is from 0 to 1")
     if themes and stage != "improve":
         raise ValueError("only improving has games with themes")
+    if build:
+        if stage != "improve" or not champion:
+            raise ValueError("a specialist improves, and needs a champion to play against")
+        if build not in BUILDS:
+            raise ValueError(f"no such build: {build}. There are {', '.join(BUILDS)}")
+        if not 0 <= bonus <= 7:
+            raise ValueError("the bonus is from 0 to 7 places")
     for file in (placer, finisher):
         if file and not Path(file).exists():
             raise ValueError(f"there is no {file}")
@@ -346,12 +366,12 @@ def train(
             raise ValueError("the champion has to be another file, that stays as it is")
     player = _start(path, start, engine, size, device)
     about = player.about
-    if about["stage"] != stage:
+    if about["stage"] != stage or about.get("build", "") != build:
         if stage == "copy" and about["stage"]:
             raise ValueError("this player is past copying")
         # So that it never sees the games of an earlier run of this stage again.
         about["earlier"] = about.get("earlier", 0) + about["games"]
-        about |= {"stage": stage, "steps": 0, "games": 0, "seconds": 0.0}
+        about |= {"stage": stage, "build": build, "steps": 0, "games": 0, "seconds": 0.0}
         player.steps = None
     whole = hours * 3600
     steps = torch.optim.AdamW(player.network.parameters(), 1e-4, weight_decay=DECAY)
@@ -363,7 +383,11 @@ def train(
         stage, cards, path, workers, actors, next, tries, beta, champion, placer,
         finisher, themes,
     )  # fmt: skip
+    def left() -> Special | None:
+        return Special(build, fading(bonus, about["seconds"] / whole)) if build else None
+
     with players as games:
+        games.special = left()
         check = games.for_checks(check_games) if stage == "copy" else None
         if check:
             yield {"check decisions": len(check), **_checked(player, check)}
@@ -381,6 +405,7 @@ def train(
             losses.append(player.study(decisions, steps))
             about["steps"] += 1
             about["seconds"] = already + time.monotonic() - before
+            games.special = left()
             if time.monotonic() - began < report and about["seconds"] < whole:
                 continue
             about["games"] = games.next - first
@@ -402,6 +427,9 @@ def train(
                 if games.held:
                     now |= _new(player, Decisions.joined(games.held), stage)
                 now |= _played(games.matches) | _given(games.themed)
+                if build:
+                    now["bonus"] = round(games.special.bonus, 2)
+                    now |= _specialised(games.matches, build)
             yield now
             # The time that checking takes does not count.
             moment = time.monotonic()
@@ -448,7 +476,10 @@ def _given(matches: Sequence[Match]) -> dict:
             (wholes if gift.whole else parts, gift.name, seat)
             for seat, gift in match.given.items()
         ]
-        found += [(going, match.builds[seat].name, seat) for seat in match.committed]
+        found += [
+            (going, match.builds[seat].name, seat)
+            for seat in match.committed if seat not in match.given
+        ]
         for some, name, seat in found:
             some.setdefault(name, []).append(int(match.places[seat]))
     return {
@@ -456,6 +487,26 @@ def _given(matches: Sequence[Match]) -> dict:
         + f" ({sum(map(len, some.values()))})"
         for kind, some in places.items() if some
     }  # fmt: skip
+
+
+def _specialised(matches: Sequence[Match], build: str) -> dict:
+    """How often the last board was one of the build, and how those games ended. Who gets
+    that far has lasted a while, so the champion is there to compare."""
+    now = {}
+    for name, sides in ("its", LEARNING), ("champion's", ("champion",)):
+        ends: dict[bool, list[int]] = {True: [], False: []}
+        for match in matches:
+            if match.standing:
+                for seat, made in match.built.items():
+                    if match.sides[seat] in sides:
+                        ends[there(made)].append(int(match.places[seat]))
+        if count := sum(map(len, ends.values())):
+            told = f"{len(ends[True]) / count:.3f}"
+            for some, when in (ends[True], "place"), (ends[False], "others"):
+                if some:
+                    told += f" {when} {np.mean(some):.2f}"
+            now[f"{name} {build}"] = told
+    return now
 
 
 def _played(matches: Sequence[Match]) -> dict:

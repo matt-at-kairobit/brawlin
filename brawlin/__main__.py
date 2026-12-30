@@ -117,6 +117,11 @@ def main() -> int:
         "--themes", type=float, default=0.0, metavar="SHARE",
         help="of the games, in which some players get another board or go for a build: 0.5",
     )  # fmt: skip
+    pupil.add_argument("--build", default="", help="become a specialist of it: dwarves")
+    pupil.add_argument(
+        "--bonus", type=float, default=2.0, metavar="PLACES",
+        help="for a board of that build, at first",
+    )  # fmt: skip
     short = commands.add_parser("finisher", help="copy a player into a small network")
     short.add_argument("--hours", type=float, default=0.5)
     short.add_argument("--player", default="data/player.pt")
@@ -464,7 +469,7 @@ def _player(args: argparse.Namespace) -> int:
             [name for name in args.actors.split(",") if name], args.start,
             batch=args.batch, check_games=args.check_games, champion=args.champion,
             placer=args.placer, finisher=args.finisher, themes=args.themes,
-            **_search(args),
+            build=args.build, bonus=args.bonus, **_search(args),
         ):  # fmt: skip
             print(", ".join(f"{k} {_short(v)}" for k, v in now.items()), flush=True)
     except (ImportError, OSError, NotBuilt, ValueError, RuntimeError) as error:

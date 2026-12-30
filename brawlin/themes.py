@@ -114,20 +114,23 @@ class Gifts:
     seats: tuple[int, ...] = ()  # all who could have got something
 
 
-def plan(seed: int, seats: Sequence[int]) -> Gifts:
+def plan(seed: int, seats: Sequence[int], only: str = "") -> Gifts:
     """Of these seats, one gets a part of a board, one a whole one, and one goes for a
-    build. The same seed gives the same."""
+    build. The same seed gives the same. With `only`, it is always about this theme."""
     rng = random.Random(f"{seed} themes")
     chosen = rng.sample(list(seats), min(3, len(seats)))
     wholes = {name: theme for name, theme in THEMES.items() if theme.most > 1}
+    within, all_of = {name: THEMES[name] for name in WITHIN_REACH}, THEMES
+    if only:
+        within = wholes = all_of = {only: THEMES[only]}
     gifts, builds = {}, {}
     for seat, kind in zip(chosen, rng.sample(range(3), 3), strict=False):
         if kind == 0:
-            builds[seat] = _drawn(rng, {name: THEMES[name] for name in WITHIN_REACH})
+            builds[seat] = _drawn(rng, within)
         elif kind == 1:
             gifts[seat] = Gift(_drawn(rng, wholes), level=TOP, whole=True)
         else:
-            name = _drawn(rng, THEMES)
+            name = _drawn(rng, all_of)
             if THEMES[name].early:
                 gifts[seat] = spells(rng)
             else:

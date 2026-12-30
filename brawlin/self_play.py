@@ -32,7 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import builds, catalog
+from . import builds, catalog, specialist
 from .builds import Build
 from .fast import Engine
 from .fast_game import FastGame
@@ -43,6 +43,7 @@ from .learned import KINDS, TRAINED, Model, shipped
 from .placing import plain
 from .placing import seen as board_seen
 from .protocol import Zone
+from .specialist import Special
 from .themes import STAY_SMALL, Gift, Gifts, plan, spells, themed
 from .tokens import PLAYER, Tokens, about, cards_at, tokens
 from .value_games import LOOSE, Positions
@@ -58,6 +59,7 @@ IDLE = {
     if name in ("gold", "xp", "bought", "locked", "done", "moves left")
 }  # fmt: skip
 SMALL = "trained", "finisher"  # they never search
+LEARNING = "player", "searcher"
 SEARCHERS = "critic", "network", "searcher"
 SEATS = 8
 NEEDS = {
@@ -139,8 +141,9 @@ class Match:
     given: dict[int, Gift] = field(default_factory=dict)  # those that they got, by seat
     builds: dict = field(default_factory=dict)  # who goes for one (builds.py), by seat
     committed: dict[int, int] = field(default_factory=dict)  # from which round
-    built: dict[int, tuple] = field(default_factory=dict)  # and how it went: count
+    built: dict[int, tuple] = field(default_factory=dict)  # the last board: count
     free: dict[int, int] = field(default_factory=dict)  # the round when that was over
+    special: Special | None = None  # what the learning seats are to learn
 
     @property
     def places(self) -> np.ndarray:
@@ -262,11 +265,15 @@ def improved(
     return new / new.sum()
 
 
-def tries(chances: np.ndarray, first: int, rng: random.Random) -> list[int]:
-    """What a searcher looks at: the likeliest, and one of the others by chance."""
+def tries(
+    chances: np.ndarray, first: int, rng: random.Random, liked: Sequence[int] = ()
+) -> list[int]:
+    """What a searcher looks at: the likeliest, and one of the others by chance. That is
+    one of those that are `liked`, if there are any."""
     order = [int(n) for n in np.argsort(-chances) if n != first]
     likely = [n for n in order if chances[n] >= LIKELY][: TRIED - 1]
     others = [n for n in order if n not in likely]
+    others = [n for n in others if n in liked] or others
     return [first, *likely, *rng.sample(others, min(1, len(others)))]
 
 
@@ -315,9 +322,12 @@ def _round(
         if shop.moves()[move][0] == 0:
             if watch:
                 watch(going.match, round, shop)
-            if build := going.match.builds.get(seat):
-                made = builds.count(_mind.engine, build.name, shop.state())
+            build, special = going.match.builds.get(seat), going.match.special
+            if build or special:
+                name = build.name if build else special.name
+                made = builds.count(_mind.engine, name, shop.state())
                 going.match.built[seat] = made
+            if build:
                 since = going.match.committed.get(seat, round)
                 if seat in going.match.committed and build.there(made, round - since + 1):
                     going.match.free.setdefault(seat, round)
@@ -340,13 +350,20 @@ def _decided(going, seat, side, turn, shop, rng, keep) -> Generator:
         rows = about(rows, seen)
         chances = yield "champion" if side == "champion" else "player", (seen, rows)
         if (wanted := _pulled(going, seat, seen, rows, chances)) is not None:
+            if match.special and keep and (keep >= 1 or rng.random() < keep):
+                # How it ends, but not the choices, which are not its own.
+                nothing = np.zeros(len(rows), np.float32)
+                going.kept.append((seat, seen, rows, nothing))
             return best_kind(rows, wanted), wanted  # nothing to learn from
         first = best = best_kind(rows, chances)
         tried = [first]
         if side == "searcher":
             if rng.random() >= SEARCHED:
                 return first, chances
-            tried = tries(chances, first, rng)
+            liked = []
+            if match.special:
+                liked = builds.bringing(_mind.engine, match.special.name, seen, rows)
+            tried = tries(chances, first, rng, liked)
             placer = PLACERS[side] if PLACERS[side] in _nets else None
             values = yield from _tried(turn, shop, rng, _tries, tried, "player", placer)
             chances = improved(chances, tried, values, _beta)
@@ -388,7 +405,8 @@ def _pulled(going: _Going, seat: int, seen: Tokens, rows, chances) -> np.ndarray
     found = builds.pulled(match.builds[seat], round, seen, rows, chances, _mind.engine)
     if found is not None and seat not in match.committed:
         match.committed[seat] = round
-        going.before[seat] = math.inf  # until it plays on freely
+        # Until it plays on freely. A specialist is to learn what the build leads to.
+        going.before[seat] = len(going.kept) if match.special else math.inf
     return found
 
 
@@ -520,6 +538,16 @@ def _give(going: _Going) -> None:
         match.gifts = gifts = _suited(gifts, match.seed, game)
         for seat, name in gifts.builds.items():
             match.builds[seat] = Build(name, seen=True, enough=builds.ENOUGH)
+        if match.special:
+            # Whoever gets a board sells it again, if left alone, and then nobody sees
+            # what it is good for. So as long as there is a bonus they stay with it.
+            name = match.special.name
+            given = [seat for seat, gift in gifts.gifts.items() if gift.name == name]
+            stay = [*gifts.builds, *given]
+            match.builds = (
+                {seat: Build(name, seen=True) for seat in stay}
+                if match.special.bonus else {}
+            )  # fmt: skip
     for seat, gift in gifts.gifts.items():
         if seat in match.given or seat not in waiting or round < gift.round:
             continue
@@ -606,39 +634,64 @@ def copying(seeds: Sequence[int], keep: float) -> tuple[Decisions | None, list[M
 
 
 def _matches(
-    seeds: Sequence[int], cast: Sequence[str], gifts_for: str | None = None
+    seeds: Sequence[int], cast: Sequence[str], gifts_for: str | None = None,
+    special: Special | None = None,
 ) -> list[Match]:
-    """With `gifts_for`, some of these players get boards on the way or go for a build."""
+    """With `gifts_for`, some of these players get boards on the way or go for a build:
+    that of a specialist, if they are to become one."""
     matches = [
-        Match(seed, random.Random(seed).sample(list(cast), len(cast))) for seed in seeds
+        Match(seed, random.Random(seed).sample(list(cast), len(cast)), special=special)
+        for seed in seeds
     ]
     for match in matches if gifts_for else ():
         seats = [n for n, side in enumerate(match.sides) if side == gifts_for]
-        match.gifts = plan(match.seed, seats)
+        match.gifts = plan(match.seed, seats, special.name if special else "")
     return matches
+
+
+def _counted(found: Decisions, matches: Sequence[Match]) -> Decisions:
+    """With the places as they count for a specialist. Only for when nobody has to be told
+    apart by the place any more, as two of a game may now have the same."""
+    known = {
+        (match.seed, place): new
+        for match in matches if match.special and match.standing
+        for place, new in specialist.counted(
+            match.special, match.seed, match.places, match.built
+        ).items()
+    }  # fmt: skip
+    positions = found.positions
+    pairs = zip(positions.games.tolist(), positions.places.tolist(), strict=True)
+    places = [known.get(pair, pair[1]) for pair in pairs]
+    places = np.array(places, positions.places.dtype)
+    return replace(found, positions=replace(positions, places=places))
 
 
 def improving(
     seeds: Sequence[int], cast: Sequence[str], each: int | None = None,
-    themes: bool = False,
+    themes: bool = False, special: Special | None = None,
 ) -> tuple[Decisions | None, list[Match]]:
     """The player learns from its own search, against those of `cast` who do not. Only
     `each` decisions of a searcher know how its game ended, or all. With `themes`, some
-    searchers get another board on the way, and one goes for a build."""
-    matches = _matches(seeds, cast, "searcher" if themes else None)
+    searchers get another board on the way, and one goes for a build. With `special`, how
+    the games ended counts as it does for a specialist."""
+    matches = _matches(seeds, cast, "searcher" if themes else None, special)
     found = play(matches, Record("searcher"), 0)
     if found and each is not None:
         found = found.ending(few(found.positions, each, seeds[0]))
+    if found and special:
+        found = _counted(found, matches)
     return found, matches
 
 
 def quick(
     seeds: Sequence[int], cast: Sequence[str], each: int, loose: int = 0,
-    themes: bool = False,
+    themes: bool = False, special: Special | None = None,
 ) -> tuple[Decisions | None, list[Match]]:
     """Games without a search, for how they end: `each` decisions of a player."""
-    matches = _matches(seeds, cast, "player" if themes else None)
+    matches = _matches(seeds, cast, "player" if themes else None, special)
     found = play(matches, Record("player"), loose)
     if found:
         found = found.take(np.flatnonzero(few(found.positions, each, seeds[0])))
+        if special:
+            found = _counted(found, matches)
     return found, matches

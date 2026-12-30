@@ -246,6 +246,49 @@ and way (`--since 6`):
 No build does better than playing as always. Scam and Echowood cost least. Royals and Mages cost
 places even when only gone for once their key card is there.
 
+## Specialists
+
+    cp -n data/player-varied.pt data/dwarves.pt
+    python -m brawlin player improve --build dwarves --hours 12 --themes 0.5 --out data/dwarves.pt \
+        --champion data/champion-themed.pt --placer data/placer.pt --finisher data/finisher.npz ...
+
+Boards that are given away, and three rounds of being pushed, did not change what the player goes for
+in four hours of training: it stayed level with its champion, and no build got better places. It
+sees that such boards are good, but nobody in its games plays one well from the start.
+
+So a copy of it becomes a specialist ([specialist.py](../brawlin/specialist.py)):
+
+- **A bonus.** A game counts as if it had ended up to `--bonus` places better, 2 by default, when the
+  last board was one of the build. All of it is for a card that the build is about and four others,
+  and less for a part. First place is the best there is, so a win counts the same with any board.
+- **It fades.** The bonus is full for 40% of the hours, then falls, and is gone after 70%. The rest
+  is only about places, so what the network believes at the end is not flattered.
+- **What it tries.** The one option of a search that is there by chance is one that brings a card of
+  the build, if there is any. With `--themes`, the gifts and the pushes are all about this build.
+- **Staying with it.** In a trial, all four players who got a whole board with Lordy sold
+  the Dwarves again. So as long as there is a bonus, whoever gets a board in a game with themes, or
+  sees a key card, goes for the build until the end of the game. It learns how that ends, but not
+  the choices, which are not its own. When the bonus is gone, only the gifts are left.
+- **Whom it meets.** Four of the eight seats are for the champion, not two: it has to be good among
+  players who play as always.
+
+The hours count from the start of the specialist, whatever its copy had learned for. The same command
+goes on after a stop; without `--build`, it would start again as an ordinary player.
+
+The log tells three things more. `bonus` is what is left of it. `its dwarves` is how often a last
+board was one of the build, in games without gifts, the average place with it and that of the others.
+`champion's dwarves` is the same for the champion. Do not compare the two places of one player: who
+gets a build together has lasted for a while. What counts is `player ahead of champion`, which always
+goes by the real places, once the bonus is gone.
+
+Then there are three ways it can end:
+
+| ahead of the champion | plays the build | so |
+| --- | --- | --- |
+| level or better | more often than the champion | it is good: let the player learn from it and meet it |
+| behind | more often | not worth it in our engine, even when practised |
+| level | no more than the champion | it left the build as soon as nothing was paid for it |
+
 ## Who finishes the turns
 
 After the option that a search tries, about five more decisions follow until the turn ends (one time

@@ -6,7 +6,7 @@ from unittest import mock
 import numpy as np
 
 from brawlin import __main__, commitment, self_play
-from brawlin.builds import BUILDS, HERE, LONGEST, Build, count, pulled, weights
+from brawlin.builds import BUILDS, HERE, LONGEST, Build, bringing, count, pulled, weights
 from brawlin.fast import LIBRARY
 from brawlin.fast_shop import FastShop
 from brawlin.learned import KINDS
@@ -55,6 +55,8 @@ class PulledTest(unittest.TestCase):
         ]
         found = self.chances(Build("dwarves", pull=2.0), 5, seen, options)
         self.assertAlmostEqual(found.sum(), 1)
+        rows = np.array([(KINDS.index(kind), *cards) for kind, *cards in options])
+        self.assertEqual(bringing(self.engine, "dwarves", seen, rows), [1, 2, 6])
         worth = np.log(found / found[0]) / 2
         np.testing.assert_allclose(worth, [0, 1.5, 1, 0, -1, 0, 0, -1], atol=1e-9)
 

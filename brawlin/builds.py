@@ -79,6 +79,14 @@ def pulled(
     return new / new.sum()
 
 
+def bringing(engine: Engine, name: str, seen: Tokens, rows: np.ndarray) -> list[int]:
+    """The options that bring a card of the build."""
+    cards = np.concatenate([[0], seen.things[:, AT["card"]]])
+    kind, card, _ = rows.T
+    found = np.isin(kind, GETTING) & (weights(engine, name)[cards[card]] > 0)
+    return np.flatnonzero(found).tolist()
+
+
 def count(engine: Engine, name: str, state: Sequence[int]) -> tuple[int, int, int]:
     """How many characters on the board belong to the build, how many there are, and how
     many of them it is about."""
