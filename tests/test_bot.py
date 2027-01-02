@@ -184,6 +184,17 @@ class BotTest(unittest.TestCase):
         self.assertEqual((placement, game.illegal), (4, []))
         self.assertGreater(min(left for _, left in game.asked), 0.35)
 
+    def test_waits_until_the_others_have_a_hero(self):
+        game = FakeGame(rounds=2, seed=3, others=1.0)
+        bot, placement = self.play(game, 3, answer_timeout=0.2)
+        self.assertEqual((placement, game.illegal, bot.unanswered), (4, [], []))
+
+    def test_does_not_wait_for_the_others_forever(self):
+        game = FakeGame(seed=3, others=60.0)
+        with self.assertRaisesRegex(Stuck, "pick"):
+            self.play(game, 3, answer_timeout=0.2, phase_timeout=1.0)
+        self.assertTrue(game.left)
+
     def test_stops_when_the_turn_cannot_end(self):
         with self.assertRaisesRegex(Stuck, "end turn"):
             self.play(FakeGame(ignore=("Brawl",)), answer_timeout=0.2)

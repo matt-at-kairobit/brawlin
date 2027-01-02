@@ -10,7 +10,7 @@ import logging
 import sys
 from pathlib import Path
 
-from . import catalog, group, harness, league, login, session, stats
+from . import catalog, group, harness, league, login, public, session, stats
 from .bot import BOTS, NotPractice, Stuck
 from .client import GameClient
 from .fast import NotBuilt
@@ -42,14 +42,19 @@ def main() -> int:
     )  # fmt: skip
     play.add_argument(
         "--pace", type=float, default=None, metavar="SECONDS",
-        help=f"between moves without a turn timer (default {PACE:g}, with --group "
+        help=f"between moves without a turn timer (default {PACE:g}, with people "
         f"{FASTEST:g}, least {FASTEST:g})",
     )  # fmt: skip
     play.add_argument(
         "--people", action="store_true",
         help="go on if other people are in the game: only if the operator agreed to it",
     )
-    play.add_argument(
+    kind = play.add_mutually_exclusive_group()
+    kind.add_argument(
+        "--public", action="store_true",
+        help="wait in the queue for a public game, as people do, not Practice",
+    )  # fmt: skip
+    kind.add_argument(
         "--group", metavar="NAME",
         help="join the private game that someone hosts under this name, not Practice",
     )  # fmt: skip
@@ -184,6 +189,23 @@ def main() -> int:
     look.add_argument("--placer", help=f"for the player: {places}")
     look.add_argument("--champion-placer", help="the same for the champion")
     look.add_argument("--finisher", help=finishes)
+    real = commands.add_parser(
+        "people", help="a player's boards against those people had, by round, offline"
+    )
+    real.add_argument("side", nargs="?", default="player", help=sides)
+    real.add_argument("--recordings", nargs="+", metavar="FILE", help="or folders of them")
+    real.add_argument("--games", type=int, default=40, help="of the player")
+    real.add_argument("--first", type=int, default=0, help="for games not played before")
+    real.add_argument("--show", type=int, default=5, help="of people's hardest boards")
+    real.add_argument("--device", default="cpu", help="cuda:0 for the first GPU")
+    real.add_argument("--workers", type=int, default=league.WORKERS)
+    real.add_argument("--cards", default="data/cards.json")
+    real.add_argument("--network", default="data/value.pt")
+    real.add_argument("--player", default="data/player.pt")
+    real.add_argument("--champion", default="data/champion.pt", help=frozen)
+    real.add_argument("--placer", help=f"for the player: {places}")
+    real.add_argument("--champion-placer", help="the same for the champion")
+    real.add_argument("--finisher", help=finishes)
     plan = commands.add_parser(
         "builds", help="how far someone gets who goes for one build, offline"
     )
@@ -252,6 +274,8 @@ def main() -> int:
         return _judge(args)
     if args.command == "boards":
         return _boards(args)
+    if args.command == "people":
+        return _people(args)
     if args.command == "builds":
         return _builds(args)
     if args.command == "duel":
@@ -298,7 +322,7 @@ def _play(args: argparse.Namespace) -> int:
     if not Path(args.cards).exists():
         print("No card catalog; run the catalog command first.", file=sys.stderr)
         return 1
-    usual = PACE if args.group is None else FASTEST
+    usual = FASTEST if args.public or args.group is not None else PACE
     pace = usual if args.pace is None else args.pace
     if args.pace is not None and not FASTEST <= pace <= 60:
         print(f"--pace must be from {FASTEST:g} to 60 seconds.", file=sys.stderr)
@@ -306,8 +330,8 @@ def _play(args: argparse.Namespace) -> int:
     if args.group is not None and not args.group.strip():
         print("--group needs the name of the group.", file=sys.stderr)
         return 1
-    people = args.people or args.group is not None
-    if people and args.games > 1:
+    people = args.people or args.public or args.group is not None
+    if people and not args.public and args.games > 1:
         print("With other people, play one game at a time.", file=sys.stderr)
         return 1
     cards = catalog.load(args.cards)
@@ -328,6 +352,11 @@ def _play(args: argparse.Namespace) -> int:
 
     def one_game() -> int:
         account = login.log_in(args.account)
+        if args.public:
+            with public.waiting(account) as ticket:
+                print("In the queue. Waiting for a game.", flush=True)
+                address = public.wait(ticket)
+            return in_game(account, *address)
         if args.group is None:
             return in_game(account, *login.request_practice(account))
         with group.joined(account, args.group, args.name) as lobby:
@@ -538,6 +567,29 @@ def _duel(args: argparse.Namespace) -> int:
             line = ", ".join(f"{name} {_short(value)}" for name, value in now.items())
             print(f"{args.one} against {args.other}: {line}", flush=True)
     except (ImportError, FileNotFoundError, ValueError) as error:
+        print(f"Stopped: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _people(args: argparse.Namespace) -> int:
+    try:
+        from . import people
+
+        files = []
+        for path in map(Path, args.recordings or [people.FOLDER]):
+            files += sorted(path.glob("record_*.txt")) if path.is_dir() else [path]
+        found, games = people.from_files(files, catalog.load(args.cards))
+        print(f"{len(found)} boards from {games} games against people", flush=True)
+        table, failed = people.measure(
+            found, args.side, args.games, args.cards, _networks(args), args.device,
+            args.workers, args.first,
+        )  # fmt: skip
+        for line in people.report(found, table, args.show):
+            print(line)
+        if failed:
+            print(f"the engine could not finish {failed} games", file=sys.stderr)
+    except (ImportError, OSError, NotBuilt, ValueError) as error:
         print(f"Stopped: {error}", file=sys.stderr)
         return 1
     return 0

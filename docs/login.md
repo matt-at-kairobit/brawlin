@@ -119,6 +119,30 @@ a group or start a game.
 Tested only against a stand-in on this computer (`tests/test_group.py`), not yet on the
 server. The first real join has to show that the answer to `JoinGroup` is understood.
 
+## Public games
+
+Traced on 2027-01-02 from the installed client (`GameplayModeSelectController`,
+`PlayFabManager.EnterQueue`, `MatchQueue`, `MatchmakeQueueController`). Play does not ask
+for a server like Practice: it waits in a matchmaking queue named `8P_RANKED_Atlantis`.
+
+| Step | Call | Notes |
+|---|---|---|
+| 1 | `POST /Client/GetPlayerStatistics` | `ELO`, `Rank` and `Crowns`, at the start of the game |
+| 2 | `POST /Match/CreateMatchmakingTicket` | good for 60 seconds, returns `TicketId` |
+| 3 | `POST /Match/GetMatchmakingTicket`, every 10 s | until `Status` is `Matched` (with `MatchId`) or `Canceled` |
+| 4 | `POST /Match/GetMatch` | `ServerDetails` has the address and port |
+| 5 | `POST /Match/CancelAllMatchmakingTicketsForPlayer` | then connect over UDP as in Practice |
+
+- All but the first use the entity token. The ticket's attributes are
+  `{latencies: [{region: "WestUs", latency: 100}], playerCount: 1, rank: N}`.
+- `rank` is the ELO, at most 1800, less 300 below 500 rank points without a crown, and at
+  least 0.
+- The games are ranked, so the bot's account gets a rating.
+
+`python -m brawlin play --public` does the same ([`public.py`](../brawlin/public.py)). If
+60 seconds were not enough it queues again, for up to ten minutes, and it never leaves a
+ticket behind: a match with nobody in our seat would spoil the game for the others.
+
 ## What this means for BRAW-10
 
 - The bot uses an account the user makes. `python -m brawlin login` signs in once with
@@ -138,15 +162,16 @@ there, on these terms:
 - Reasonable connection frequency and server load.
 
 On 2026-12-28 they agreed to private games with the bot (as told by the bot's owner;
-no further limits were named). Public games are still not covered.
+no further limits were named). On 2027-01-02 they agreed to the public queue, also for many
+games, with one bot in a game (again as told by the bot's owner). So never run two bots at once.
 
-The code keeps to them: the bot only asks for Practice or joins a private game by name,
+The code keeps to them: the bot asks for Practice unless told otherwise (`--group`, `--public`),
 and only accepts the community server's address, `RandomBot` leaves if a second person is in the game
 (Practice opponents are always `bot-1` to `bot-7`), and `python -m brawlin play`
 plays with three seconds between moves, about as fast as the person in our captures.
 `--people` makes it stay when there are people, for one game at a time. It is only for games that
-the administrator agreed to, and does not ask for such a game; `--group` includes it.
-Private games are played at one move a second, which is also the least for `--pace`. It plays one game, or with `--games` up to 30, one after another with a minute
+the administrator agreed to, and does not ask for such a game; `--group` and `--public`
+include it. Games with people are played at one move a second, which is also the least for `--pace`. It plays one game, or with `--games` up to 30, one after another with a minute
 between them. Logins are never retried. A lost game connection is
 rejoined at most three times per game, after 2, 10 and 30 seconds, and not at all if
 the server turns the bot away.

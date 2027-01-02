@@ -57,11 +57,13 @@ def objects(items):
 
 class FakeGame:
     def __init__(self, rounds=6, seed=1, ignore=(), session="session", away=False,
-                 timer=None, opponent="bot-1", fight=0.0):
+                 timer=None, opponent="bot-1", fight=0.0, others=0.0):
         self.rounds, self.ignore, self.session = rounds, ignore, session
         self.timer = timer  # whole seconds that a turn takes, as with people
         self.opponent = opponent
         self.fight = fight  # seconds that a fight takes, with a timer
+        self.others = others  # seconds until the other people have a hero as well
+        self.begins = None  # when that is
         self.ends = self.opens = None  # when this turn does, and the next shop
         self.opened = []  # when each shop did
         self.asked = []  # (round, seconds left) of every command, with a timer
@@ -136,6 +138,9 @@ class FakeGame:
     def tick(self):
         """What happens without anyone asking: the time is up, or the fight over."""
         now, out = time.perf_counter(), []
+        if self.begins is not None and now >= self.begins:
+            self.begins = None
+            return self.shop_phase()
         if self.ends is not None and now >= self.ends:
             self.ends, self.opens, self.choices = None, now + self.fight, []
             out = [self.time(0), action(26, b"\0" + self.player() + b"\1")]
@@ -237,6 +242,9 @@ class FakeGame:
             if message["skip"] or message["card"] != self.heroes[0]["id"]:
                 return None
             self.hero = self.heroes[0]
+            if self.others:
+                self.begins = time.perf_counter() + self.others
+                return []
             return self.shop_phase()
         if not self.choices:
             return None

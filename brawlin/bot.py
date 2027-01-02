@@ -194,6 +194,7 @@ class RandomBot:
         text, journal = self.describe(move), self.game.journal
         log.info("round %d: %s", self.state.round, text)
         journal.write("move", kind=move.kind, move=text)
+        choosing = self.state.phase is Phase.HERO
         sent = perf_counter()
         for command in move.commands:
             self.game.send(command)
@@ -202,6 +203,8 @@ class RandomBot:
             # wait for it to recover, or for poll() to say that it is lost.
             if not self.game.undelivered:
                 break
+        if choosing:
+            answered = self._wait_for_the_others(sent)
         answered |= self._listen_until(lambda: sent + self._distance())
         if answered:
             return
@@ -210,6 +213,14 @@ class RandomBot:
         if move.kind == "end turn" or self.state.choice:
             raise Stuck(f"no answer to: {text}")
         self.unanswered.append(move)
+
+    def _wait_for_the_others(self, since: float) -> bool:
+        """With people the server says nothing until everyone has a hero."""
+        while self.state.phase is Phase.HERO:
+            if perf_counter() >= since + self._phase_timeout:
+                return False
+            self._listen(1.0)
+        return True
 
     def _wait_for_turn(self) -> None:
         """Until there is something to decide, or the game is over."""
